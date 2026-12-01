@@ -1,6 +1,6 @@
 {
  "version": 1,
- "builtAt": "2026-12-01T11:05:58.134Z",
+ "builtAt": "2026-12-01T11:20:52.003Z",
  "embeddingModel": "gemini:gemini-embedding-2",
  "embeddingDims": 256,
  "docs": [

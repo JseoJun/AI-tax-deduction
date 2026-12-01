@@ -76,7 +76,15 @@ async function evaluateRetrieval(corpus: Corpus) {
   const hybrid: RetrievalRow[] = [];
   const canEmbed = corpus.embeddingModel !== null && corpus.embeddingModel === currentEmbeddingId();
   const queries = EVAL_CASES.map((testCase) => buildQueryText(testCase.specialFlag, maskPii(testCase.specialNote)));
-  const vectors = canEmbed ? await embedTexts(queries, 'query') : null;
+  let vectors: number[][] | null = null;
+  if (canEmbed) {
+    try {
+      vectors = await embedTexts(queries, 'query');
+    } catch (error) {
+      // 무료 등급 일일 한도 등으로 실패하면 키워드 검색 결과만 측정
+      console.warn(`검색어 임베딩 실패 → 하이브리드 측정 생략: ${(error as Error).message.slice(0, 120)}`);
+    }
+  }
 
   EVAL_CASES.forEach((testCase, index) => {
     const params = { specialFlag: testCase.specialFlag, maskedNote: maskPii(testCase.specialNote), targetYear: TARGET_YEAR };

@@ -19,7 +19,14 @@
 import { readFileSync, writeFileSync } from 'node:fs';
 import { resolve } from 'node:path';
 import { currentEmbeddingId, EMBEDDING_DIMS, embedTexts } from '../src/lib/rag/embeddings';
-import { applyOverrides, buildCorpus, collectFromLawGoKr, embedCorpus, type DocOverride } from '../src/lib/rag/ingest';
+import {
+  applyOverrides,
+  buildCorpus,
+  collectFromLawGoKr,
+  embedCorpus,
+  EmbeddingIncompleteError,
+  type DocOverride,
+} from '../src/lib/rag/ingest';
 import { LawGoKrAuthError, LawGoKrClient, type SourceConfig } from '../src/lib/rag/sources/lawGoKr';
 import type { Corpus } from '../src/lib/rag/types';
 
@@ -64,7 +71,16 @@ async function embedOnly() {
   if (process.argv.includes('--no-embed') || !currentEmbeddingId()) {
     console.log('임베딩 생략 (키 없음 또는 --no-embed). 새로 만든 문단은 키워드 검색만 사용됩니다.');
   } else {
-    corpus = await embedCorpus(corpus, (texts) => embedTexts(texts, 'document'), currentEmbeddingId()!, EMBEDDING_DIMS, 32, console.log);
+    try {
+      corpus = await embedCorpus(corpus, (texts) => embedTexts(texts, 'document'), currentEmbeddingId()!, EMBEDDING_DIMS, 32, console.log);
+    } catch (error) {
+      if (!(error instanceof EmbeddingIncompleteError)) throw error;
+      // 한도 초과 등으로 중단돼도 진행분은 저장 → 같은 명령을 다시 실행하면 남은 문단만 이어서 생성
+      writeFileSync(CORPUS_PATH, `${JSON.stringify(error.partial, null, 1)}\n`, 'utf8');
+      console.error(`${error.message}\n진행분을 저장했습니다. 잠시 후 같은 명령(--embed-only)을 다시 실행하면 남은 ${error.remaining}개만 이어서 만듭니다.`);
+      process.exitCode = 1;
+      return;
+    }
   }
   writeFileSync(CORPUS_PATH, `${JSON.stringify(corpus, null, 1)}\n`, 'utf8');
   console.log(`저장 완료: ${CORPUS_PATH}`);

@@ -233,7 +233,22 @@ export async function collectFromLawGoKr(
 
 export type Embedder = (texts: string[]) => Promise<number[][]>;
 
-/** 문단 임베딩 (배치). 실패하면 임베딩 없이 저장되어 키워드 검색만 사용합니다. */
+/** 임베딩 도중 실패: 그때까지 만든 임베딩을 담은 지식베이스(partial)를 함께 전달해 이어서 진행할 수 있게 함 */
+export class EmbeddingIncompleteError extends Error {
+  constructor(
+    readonly partial: Corpus,
+    readonly remaining: number,
+    readonly cause: unknown,
+  ) {
+    super(`임베딩 ${remaining}개 문단 미완료: ${(cause as Error)?.message ?? cause}`);
+    this.name = 'EmbeddingIncompleteError';
+  }
+}
+
+/**
+ * 문단 임베딩 (배치). 같은 모델로 이미 만든 임베딩은 재사용하고 없는 문단만 생성합니다.
+ * 중간에 실패하면 EmbeddingIncompleteError(진행분 포함)를 던져, 다음 실행에서 남은 문단만 이어서 만들 수 있습니다.
+ */
 export async function embedCorpus(
   corpus: Corpus,
   embedder: Embedder,
@@ -247,13 +262,18 @@ export async function embedCorpus(
   const chunks = corpus.chunks.map((chunk) => (reuse ? { ...chunk } : { ...chunk, embedding: undefined }));
   const pending = chunks.filter((chunk) => !chunk.embedding || chunk.embedding.length === 0);
   log(`  임베딩 대상 ${pending.length}/${chunks.length}개 문단`);
+  const result = (): Corpus => ({ ...corpus, chunks, embeddingModel: model, embeddingDims: dims });
   for (let i = 0; i < pending.length; i += batchSize) {
     const batch = pending.slice(i, i + batchSize);
-    const vectors = await embedder(batch.map((chunk) => `${chunk.section}: ${chunk.text}`));
-    batch.forEach((chunk, index) => {
-      chunk.embedding = vectors[index].map((value) => Number(value.toFixed(5)));
-    });
+    try {
+      const vectors = await embedder(batch.map((chunk) => `${chunk.section}: ${chunk.text}`));
+      batch.forEach((chunk, index) => {
+        chunk.embedding = vectors[index].map((value) => Number(value.toFixed(5)));
+      });
+    } catch (error) {
+      throw new EmbeddingIncompleteError(result(), pending.length - i, error);
+    }
     log(`  임베딩 ${Math.min(i + batchSize, pending.length)}/${pending.length}`);
   }
-  return { ...corpus, chunks, embeddingModel: model, embeddingDims: dims };
+  return result();
 }

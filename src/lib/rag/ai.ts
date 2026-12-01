@@ -226,7 +226,7 @@ export async function embedTexts(
       outputDimensionality: EMBEDDING_DIMS,
       ...(legacy ? { taskType: kind === 'query' ? 'RETRIEVAL_QUERY' : 'RETRIEVAL_DOCUMENT' } : {}),
     }));
-    const json = (await geminiPost(`models/${model}:batchEmbedContents`, { requests }, signal, signal ? 0 : 6)) as {
+    const json = (await geminiPost(`models/${model}:batchEmbedContents`, { requests }, signal, signal ? 0 : 10)) as {
       embeddings?: { values?: number[] }[];
     };
     const vectors = json.embeddings?.map((item) => item.values ?? []) ?? [];
