@@ -3,7 +3,7 @@ import { ColumnMappingResponseSchema } from '@/schemas';
 import { mapColumns, MAX_HEADER_LENGTH, MAX_HEADERS, normalizeHeaders } from '@/lib/rag/columnMapping';
 
 /** 명세 7.2-10: AI 호출 타임아웃 */
-const AI_TIMEOUT_MS = 5000;
+const AI_TIMEOUT_MS = 4500; // 키워드 대체 처리 시간을 포함해 전체 5초 이내
 
 const badRequest = (message: string) =>
   NextResponse.json({ error: 'BAD_REQUEST', message }, { status: 400 });

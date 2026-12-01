@@ -62,11 +62,11 @@ export const EXCEPTION_FLAGS = Object.keys(FLAG_RULES) as ExceptionFlag[];
 /**
  * 해당하는 예외 유형을 모두 찾습니다. 고용 세액공제와 무관하면 빈 배열.
  * - focusText: 제목·요지 (쟁점이 드러나는 부분) → 예외 유형 판정
- * - fullText: 전체 본문 → 고용 세액공제 문서인지 판정
+ * - contextText: 쟁점과 관련 조문 → 고용 세액공제 문서인지 판정 (본문 전체는 단어만 스치는 문서가 많아 쓰지 않음)
  * 판단 이유(이유)에는 법 조문 인용 등으로 여러 유형의 단어가 섞여 있어 유형 판정에는 쓰지 않습니다.
  */
-export function tagFlags(focusText: string, fullText: string = focusText): ExceptionFlag[] {
-  const context = `${focusText}\n${fullText}`;
+export function tagFlags(focusText: string, contextText: string = focusText): ExceptionFlag[] {
+  const context = `${focusText}\n${contextText}`;
   if (!EMPLOYMENT_CREDIT_PATTERNS.some((pattern) => pattern.test(context))) return [];
   return EXCEPTION_FLAGS.filter((flag) =>
     FLAG_RULES[flag].tagPatterns.some((pattern) => pattern.test(focusText)),

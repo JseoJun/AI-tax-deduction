@@ -32,6 +32,13 @@ describe('열 매핑', () => {
     expect(ColumnMappingResponseSchema.safeParse(result).success).toBe(true);
   });
 
+  it('키워드 매핑: 영문 헤더 (AI 한도 초과 시 대체 경로)', () => {
+    const result = keywordMapping(['emp_no', 'full_name', 'date_of_birth', 'join_date', 'leave_date', 'employment_type', 'is_executive', 'military_months', 'note']);
+    expect(Object.values(result.mapping)).toEqual([
+      'employeeId', 'name', 'birthDate', 'hireDate', 'resignDate', 'contractType', 'isExecutive', 'militaryMonths', 'specialNote',
+    ]);
+  });
+
   it('헤더 정규화: 공백·빈 값·중복 제거', () => {
     expect(normalizeHeaders([' 성명 ', '', '성명', '입사일'])).toEqual(['성명', '입사일']);
   });

@@ -1,5 +1,5 @@
 import { afterEach, describe, expect, it, vi } from 'vitest';
-import { currentEmbeddingId, getAiProvider, toGeminiSchema } from '../ai';
+import { currentEmbeddingId, generateJson, getAiProvider, retryDelayMs, toGeminiSchema } from '../ai';
 import { COLUMN_MAPPING_JSON_SCHEMA } from '../columnMapping';
 import { SUMMARY_JSON_SCHEMA } from '../extract';
 
@@ -10,7 +10,7 @@ type Schema = Record<string, any>;
 afterEach(() => vi.unstubAllEnvs());
 
 function stubKeys(env: Record<string, string>) {
-  for (const name of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'AI_PROVIDER', 'GEMINI_EMBEDDING_MODEL']) {
+  for (const name of ['GEMINI_API_KEY', 'OPENAI_API_KEY', 'AI_PROVIDER', 'GEMINI_EMBEDDING_MODEL', 'GEMINI_MODEL', 'GEMINI_FALLBACK_MODEL']) {
     vi.stubEnv(name, env[name] ?? '');
   }
 }
@@ -37,6 +37,31 @@ describe('AI 공급자 선택', () => {
     expect(currentEmbeddingId()).toBe('gemini:gemini-embedding-2');
     stubKeys({ GEMINI_API_KEY: 'AIza-test', GEMINI_EMBEDDING_MODEL: 'gemini-embedding-001' });
     expect(currentEmbeddingId()).toBe('gemini:gemini-embedding-001');
+  });
+});
+
+describe('Gemini 한도 초과 대응', () => {
+  it('기본 모델이 429·503이면 예비 모델로 한 번 더 시도하고, 요청 경로에서는 대기하지 않는다', async () => {
+    stubKeys({ GEMINI_API_KEY: 'AIza-test' });
+    const calls: string[] = [];
+    const fetchMock = vi.fn(async (url: string) => {
+      calls.push(url);
+      if (calls.length === 1) return new Response('{"error":{"message":"high demand"}}', { status: 503 });
+      return new Response(JSON.stringify({ candidates: [{ content: { parts: [{ text: '{"ok":true}' }] } }] }));
+    });
+    vi.stubGlobal('fetch', fetchMock);
+    const started = Date.now();
+    const result = await generateJson({ system: 's', user: 'u', schema: { name: 'x', schema: { type: 'object' } }, signal: AbortSignal.timeout(3000) });
+    expect(result).toEqual({ ok: true });
+    expect(calls[0]).toContain('gemini-3.5-flash-lite');
+    expect(calls[1]).toContain('gemini-3.1-flash-lite');
+    expect(Date.now() - started).toBeLessThan(500);
+    vi.unstubAllGlobals();
+  });
+
+  it('retryDelay 파싱 (수집 스크립트 재시도용)', () => {
+    expect(retryDelayMs('{"retryDelay": "37s"}')).toBe(38000);
+    expect(retryDelayMs('{}')).toBeNull();
   });
 });
 
