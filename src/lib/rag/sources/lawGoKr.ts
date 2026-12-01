@@ -14,7 +14,7 @@ import type { CorpusSource } from '../types';
 export type FetchLike = (url: string, init?: { signal?: AbortSignal }) => Promise<{
   ok: boolean;
   status: number;
-  json: () => Promise<unknown>;
+  text: () => Promise<string>;
 }>;
 
 export interface SourceConfig {
@@ -158,6 +158,8 @@ export interface RawDocument {
   title: string;
   decisionDate: string | null;
   summary: string;
+  /** 공식 요지 필드가 없어 본문 일부나 제목으로 대신한 요지인지 (예외 유형 판정에서 제외) */
+  summaryIsExcerpt?: boolean;
   sections: { section: string; text: string }[];
   statuteRefs: string[];
   url: string | null;
@@ -197,11 +199,16 @@ export function normalizeDocument(
     (section, index) => sections.findIndex((other) => other.text === section.text) === index,
   );
 
-  // 본문 API가 없는 출처(국세청·재정경제부)는 제목만 있으므로, 회신 내용이 아님을 요지에 밝힘
+  // 요지 필드가 없으면 본문 첫 부분을 요지로 쓰되, 예외 유형 판정에는 쓰지 않도록 표시 (summaryIsExcerpt)
+  // 본문도 없으면(국세청·재정경제부 등) 판단 내용이 아님을 요지에 밝힘
+  const officialSummary = cleanText(pickField(merged, config.summaryKeys));
+  const isInterpretation = config.source === 'NTS_INTERPRETATION' || config.source === 'MOEF_INTERPRETATION';
   const summary =
-    cleanText(pickField(merged, config.summaryKeys)) ||
+    officialSummary ||
     uniqueSections[0]?.text ||
-    `질의 쟁점: ${title} (회신 본문은 원문 확인 필요)`;
+    (isInterpretation
+      ? `질의 쟁점: ${title} (회신 본문은 원문 확인 필요)`
+      : `쟁점: ${title} (판단 본문은 원문 확인 필요)`);
   const statuteText = cleanText(pickField(merged, config.statuteKeys));
   const statuteRefs = extractStatuteRefs(
     `${statuteText}\n${uniqueSections.map((section) => section.text).join('\n')}`,
@@ -214,12 +221,18 @@ export function normalizeDocument(
     title,
     decisionDate: toIsoDate(pickField(merged, config.dateKeys)),
     summary,
+    summaryIsExcerpt: !officialSummary,
     sections: uniqueSections.length > 0 ? uniqueSections : [{ section: '제목', text: title }],
     statuteRefs,
     url:
       absoluteLink(pickField(merged, config.linkKeys)) ??
       `${BASE_URL}/lawService.do?target=${config.target}&ID=${encodeURIComponent(sourceId)}&type=HTML`,
   };
+}
+
+/** 요청 URL에서 target 값만 추출 (오류 메시지용, 인증값은 포함하지 않음) */
+function config_target(url: string): string {
+  return new URL(url).searchParams.get('target') ?? '해당';
 }
 
 export interface LawGoKrClientOptions {
@@ -253,7 +266,17 @@ export class LawGoKrClient {
       try {
         const response = await this.fetchImpl(url, { signal: AbortSignal.timeout(this.timeoutMs) });
         if (!response.ok) throw new Error(`HTTP ${response.status}`);
-        const json = await response.json();
+        const body = await response.text();
+        if (/^\s*</.test(body)) {
+          // JSON 대신 HTML 안내 페이지가 오는 경우: 미신청 API 접근·IP 미등록 등 권한 문제 → 재시도 없이 중단
+          const notice = cleanText(body.replace(/<(script|style)[\s\S]*?<\/\1>/gi, '')).replace(/\s+/g, ' ');
+          throw new LawGoKrAuthError(
+            /미신청/.test(notice)
+              ? `${config_target(url)} API가 신청되어 있지 않습니다. open.law.go.kr [OPEN API 신청]에서 해당 법령종류를 체크하세요.`
+              : `JSON 대신 안내 페이지가 반환됨: ${notice.slice(0, 120)}`,
+          );
+        }
+        const json = JSON.parse(body) as unknown;
         if (isObject(json) && typeof json.result === 'string' && /실패|오류|error/i.test(json.result)) {
           // 인증 실패는 재시도해도 바뀌지 않으므로 즉시 중단
           throw new LawGoKrAuthError(`${json.result} ${cleanText(json.msg)}`.trim());

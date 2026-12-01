@@ -11,7 +11,7 @@ import {
   type RawDocument,
   type SourceConfig,
 } from './sources/lawGoKr';
-import { chunkText } from './text';
+import { chunkText, extractStatuteRefs } from './text';
 import type { Corpus, CorpusChunk, CorpusDoc } from './types';
 
 /** 사람이 검수한 결과를 반영하기 위한 수동 보정 (src/lib/rag/corpus/overrides.json) */
@@ -20,20 +20,64 @@ export interface DocOverride {
   repealedYear?: number | null; // 법 개정으로 더 이상 유효하지 않은 첫 과세연도
   effectiveYear?: number; // 이 해석이 적용되기 시작하는 과세연도 (신설 조문 해석 등)
   flags?: CorpusDoc['flags']; // 자동 태깅 보정
+  /**
+   * 본문 API가 없는 출처(국세청·재정경제부)의 회신 내용 보강.
+   * 국세법령정보시스템 원문 페이지의 요지·회신·관련 법령을 글자 그대로 옮긴 값만 넣습니다.
+   */
+  content?: DocContent;
+}
+
+export interface DocContent {
+  summary: string; // 원문 "요지"
+  reply?: string; // 원문 "회신" 또는 "답변내용"
+  statutes?: string; // 원문 "관련 법령"
+  source: string; // 옮겨 온 원문 주소·일자 (검수 추적용)
 }
 
 export type Logger = (message: string) => void;
 
+function contentSections(content: DocContent): { section: string; text: string }[] {
+  return [
+    { section: '요지', text: content.summary },
+    ...(content.reply ? [{ section: '회신', text: content.reply }] : []),
+  ];
+}
+
+/** 보강 내용(content)을 수집 원본에 덮어씀: 요지·본문·관련 조문 */
+function withContent(raw: RawDocument, content?: DocContent): RawDocument {
+  if (!content) return raw;
+  return {
+    ...raw,
+    summary: content.summary,
+    sections: contentSections(content),
+    statuteRefs: extractStatuteRefs(`${content.statutes ?? ''}\n${content.summary}\n${content.reply ?? ''}`),
+  };
+}
+
+function toChunks(docId: string, sections: { section: string; text: string }[]): CorpusChunk[] {
+  const chunks: CorpusChunk[] = [];
+  for (const section of sections) {
+    chunkText(section.text).forEach((text, index) => {
+      chunks.push({ chunkId: `${docId}#${section.section}-${index}`, docId, section: section.section, text });
+    });
+  }
+  return chunks;
+}
+
 /** RawDocument → CorpusDoc + 문단. 고용 세액공제·예외 유형과 무관하면 null */
 export function toCorpusEntry(
-  raw: RawDocument,
+  original: RawDocument,
   override?: DocOverride,
 ): { doc: CorpusDoc; chunks: CorpusChunk[] } | null {
   if (override?.exclude) return null;
+  const raw = withContent(original, override?.content);
 
-  const focusText = `${raw.title}\n${raw.summary}`;
-  const fullText = raw.sections.map((section) => section.text).join('\n');
-  const flags = override?.flags ?? tagFlags(focusText, fullText);
+  // 판정 기준: 제목 + 공식 요지(판시사항·재결요지·회신 요지). 판결문 본문 일부를 요지로 대신한 경우는 제외
+  // (민사·형사 판결문 속 '분할', '상시근로자 30명' 같은 단어로 잘못 분류되는 것 방지)
+  const focusText = raw.summaryIsExcerpt ? raw.title : `${raw.title}\n${raw.summary}`;
+  // 고용 세액공제 문서인지는 쟁점(제목·요지)과 관련 조문으로 판단 (본문 어딘가에 단어만 나오는 문서 제외)
+  const contextText = `${focusText}\n${raw.statuteRefs.join(' ')}`;
+  const flags = override?.flags ?? tagFlags(focusText, contextText);
   if (flags.length === 0) return null;
 
   const docId = raw.docNo.replace(/\s+/g, '');
@@ -55,13 +99,44 @@ export function toCorpusEntry(
     flags,
   };
 
-  const chunks: CorpusChunk[] = [];
-  for (const section of raw.sections) {
-    chunkText(section.text).forEach((text, index) => {
-      chunks.push({ chunkId: `${docId}#${section.section}-${index}`, docId, section: section.section, text });
+  return { doc, chunks: toChunks(docId, raw.sections) };
+}
+
+/**
+ * 이미 만든 지식베이스에 overrides 를 다시 적용합니다 (law.go.kr 재수집 없이).
+ * 보강 내용이 바뀐 문서는 문단을 새로 만들며, 그 문단은 임베딩이 없으므로 이후 임베딩을 다시 생성해야 합니다.
+ */
+export function applyOverrides(corpus: Corpus, overrides: Record<string, DocOverride>): Corpus {
+  const docs: CorpusDoc[] = [];
+  const replaced = new Map<string, CorpusChunk[]>();
+  for (const doc of corpus.docs) {
+    const override = overrides[doc.docId];
+    if (!override) {
+      docs.push(doc);
+      continue;
+    }
+    if (override.exclude) continue;
+    const content = override.content;
+    docs.push({
+      ...doc,
+      effectiveYear: override.effectiveYear ?? doc.effectiveYear,
+      repealedYear: override.repealedYear !== undefined ? override.repealedYear : doc.repealedYear,
+      flags: override.flags ?? doc.flags,
+      ...(content
+        ? {
+            summary: content.summary,
+            statuteRefs: extractStatuteRefs(`${content.statutes ?? ''}\n${content.summary}\n${content.reply ?? ''}`),
+          }
+        : {}),
     });
+    if (content) replaced.set(doc.docId, toChunks(doc.docId, contentSections(content)));
   }
-  return { doc, chunks };
+  const kept = new Set(docs.map((doc) => doc.docId));
+  const chunks = [
+    ...corpus.chunks.filter((chunk) => kept.has(chunk.docId) && !replaced.has(chunk.docId)),
+    ...[...replaced.values()].flat(),
+  ];
+  return { ...corpus, docs, chunks };
 }
 
 export function buildCorpus(
@@ -94,6 +169,8 @@ export interface CollectOptions {
   sources: SourceConfig['source'][];
   maxPagesPerQuery?: number;
   extraQueries?: string[];
+  /** 지정하면 기본 질의어 대신 이 목록만 사용 (예: 판례는 세액공제 이름으로 좁혀 수집) */
+  queries?: string[];
   log?: Logger;
 }
 
@@ -105,8 +182,10 @@ export async function collectFromLawGoKr(
   const log = options.log ?? (() => {});
   const queries = [
     ...new Set([
-      ...GENERAL_QUERIES,
-      ...EXCEPTION_FLAGS.flatMap((flag) => FLAG_RULES[flag].searchQueries),
+      ...(options.queries ?? [
+        ...GENERAL_QUERIES,
+        ...EXCEPTION_FLAGS.flatMap((flag) => FLAG_RULES[flag].searchQueries),
+      ]),
       ...(options.extraQueries ?? []),
     ]),
   ];
@@ -163,14 +242,18 @@ export async function embedCorpus(
   batchSize = 64,
   log: Logger = () => {},
 ): Promise<Corpus> {
-  const chunks = corpus.chunks.map((chunk) => ({ ...chunk }));
-  for (let i = 0; i < chunks.length; i += batchSize) {
-    const batch = chunks.slice(i, i + batchSize);
+  // 같은 모델로 이미 임베딩된 문단은 재사용하고, 없는 문단만 새로 생성 (무료 등급 한도 절약)
+  const reuse = corpus.embeddingModel === model && corpus.embeddingDims === dims;
+  const chunks = corpus.chunks.map((chunk) => (reuse ? { ...chunk } : { ...chunk, embedding: undefined }));
+  const pending = chunks.filter((chunk) => !chunk.embedding || chunk.embedding.length === 0);
+  log(`  임베딩 대상 ${pending.length}/${chunks.length}개 문단`);
+  for (let i = 0; i < pending.length; i += batchSize) {
+    const batch = pending.slice(i, i + batchSize);
     const vectors = await embedder(batch.map((chunk) => `${chunk.section}: ${chunk.text}`));
     batch.forEach((chunk, index) => {
       chunk.embedding = vectors[index].map((value) => Number(value.toFixed(5)));
     });
-    log(`  임베딩 ${Math.min(i + batchSize, chunks.length)}/${chunks.length}`);
+    log(`  임베딩 ${Math.min(i + batchSize, pending.length)}/${pending.length}`);
   }
   return { ...corpus, chunks, embeddingModel: model, embeddingDims: dims };
 }

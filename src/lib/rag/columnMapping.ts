@@ -34,16 +34,17 @@ export const KEYWORD_CONFIDENCE = 0.85;
 
 /** 명세 7.3 사전 + specialNote(비고) 추가. 앞에 있는 키가 우선 */
 export const KEYWORD_DICTIONARY: Record<Exclude<StandardKey, 'IGNORE'>, string[]> = {
-  employeeId: ['사번', '사원번호', '직원번호', 'id', 'empno'],
-  name: ['성명', '이름', '직원명', '성함'],
-  birthDate: ['생년월일', '생일', '주민번호', '주민등록번호'],
-  hireDate: ['입사일', '입사일자', '채용일', '채용일자', '근무시작일'],
-  resignDate: ['퇴사일', '퇴사일자', '퇴직일', '퇴직일자'],
-  contractType: ['계약형태', '고용형태', '근로형태', '직종구분', '고용구분'],
-  isExecutive: ['임원', '임원여부', '직책', '대주주'],
-  militaryMonths: ['병역', '병역기간', '군복무', '복무개월'],
+  // 영문 키워드는 공백·밑줄 제거 후 소문자 기준 (emp_no → empno)
+  employeeId: ['사번', '사원번호', '직원번호', 'empno', 'employeeid', 'empid', 'staffid', 'id'],
+  name: ['성명', '이름', '직원명', '성함', 'fullname', 'name'],
+  birthDate: ['생년월일', '생일', '주민번호', '주민등록번호', 'birth', 'dob'],
+  hireDate: ['입사일', '입사일자', '채용일', '채용일자', '근무시작일', 'hire', 'join', 'startdate'],
+  resignDate: ['퇴사일', '퇴사일자', '퇴직일', '퇴직일자', 'resign', 'leave', 'enddate', 'termination'],
+  contractType: ['계약형태', '고용형태', '근로형태', '직종구분', '고용구분', 'employmenttype', 'contract'],
+  isExecutive: ['임원', '임원여부', '직책', '대주주', 'executive'],
+  militaryMonths: ['병역', '병역기간', '군복무', '복무개월', 'military'],
   specialFlag: ['특이사항', '휴직', '예외구분'],
-  specialNote: ['비고', '메모', '참고사항'],
+  specialNote: ['비고', '메모', '참고사항', 'note', 'memo', 'remark'],
 };
 
 export interface ColumnMappingResult {
@@ -58,7 +59,7 @@ export function normalizeHeaders(headers: string[]): string[] {
 }
 
 function keywordMatch(header: string): StandardKey {
-  const normalized = header.replace(/\s+/g, '').toLowerCase();
+  const normalized = header.replace(/[\s_\-.]+/g, '').toLowerCase();
   for (const [key, keywords] of Object.entries(KEYWORD_DICTIONARY)) {
     if (keywords.some((keyword) => normalized.includes(keyword))) return key as StandardKey;
   }

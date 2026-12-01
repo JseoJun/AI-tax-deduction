@@ -42,6 +42,15 @@ export function chatModel(provider: AiProvider): string {
     : process.env.OPENAI_MODEL?.trim() || 'gpt-4o-mini';
 }
 
+/**
+ * Gemini 기본 모델이 한도 초과(429)·과부하(503)일 때 바로 시도할 예비 모델.
+ * 무료 등급 한도는 모델별로 따로 계산되므로 다른 경량 모델이 응답할 가능성이 높습니다. 'none' 이면 사용 안 함.
+ */
+export function geminiFallbackModel(): string | null {
+  const value = process.env.GEMINI_FALLBACK_MODEL?.trim() || 'gemini-3.1-flash-lite';
+  return value === 'none' || value === chatModel('gemini') ? null : value;
+}
+
 export function embeddingModel(provider: AiProvider): string {
   return provider === 'gemini'
     ? process.env.GEMINI_EMBEDDING_MODEL?.trim() || 'gemini-embedding-2'
@@ -80,6 +89,9 @@ function summarizeGeminiError(errorBody: string): string {
 async function geminiPost(path: string, body: unknown, signal?: AbortSignal, retries = 3): Promise<unknown> {
   const key = geminiKey();
   if (!key) throw new Error('GEMINI_API_KEY 없음');
+  // API 요청 경로(signal 있음)에서는 한도 초과 시 기다리지 않고 즉시 실패 → 호출부가 원문 요지·키워드로 대체.
+  // 429의 retryDelay(수십 초)를 기다리면 명세 7.2-10의 5초 상한을 넘기 때문 (재시도는 수집 스크립트에서만)
+  if (signal) retries = 0;
   for (let attempt = 0; ; attempt++) {
     const response = await fetch(`${GEMINI_BASE}/${path}`, {
       method: 'POST',
@@ -140,21 +152,25 @@ export async function generateJson(input: {
   if (!provider) throw new Error('AI API 키가 없습니다.');
 
   if (provider === 'gemini') {
-    const json = await geminiPost(
-      `models/${chatModel('gemini')}:generateContent`,
-      {
-        systemInstruction: { parts: [{ text: input.system }] },
-        contents: [{ role: 'user', parts: [{ text: input.user }] }],
-        generationConfig: {
-          temperature: 0,
-          responseMimeType: 'application/json',
-          responseSchema: toGeminiSchema(input.schema.schema),
-        },
+    const body = {
+      systemInstruction: { parts: [{ text: input.system }] },
+      contents: [{ role: 'user', parts: [{ text: input.user }] }],
+      generationConfig: {
+        temperature: 0,
+        responseMimeType: 'application/json',
+        responseSchema: toGeminiSchema(input.schema.schema),
       },
-      input.signal,
-      1,
-    );
-    return JSON.parse(extractGeminiText(json));
+    };
+    const models = [chatModel('gemini'), geminiFallbackModel()].filter((model): model is string => model !== null);
+    for (let index = 0; ; index++) {
+      try {
+        const json = await geminiPost(`models/${models[index]}:generateContent`, body, input.signal, 0);
+        return JSON.parse(extractGeminiText(json));
+      } catch (error) {
+        const overloaded = error instanceof AiHttpError && (error.status === 429 || error.status >= 500);
+        if (!overloaded || index + 1 >= models.length || input.signal.aborted) throw error;
+      }
+    }
   }
 
   const completion = await new OpenAI({ apiKey: openAiKey()! }).chat.completions.create(

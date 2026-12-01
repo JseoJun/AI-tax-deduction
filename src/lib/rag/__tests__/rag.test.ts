@@ -148,21 +148,55 @@ describe('law.go.kr 응답 파싱', () => {
     let calls = 0;
     const fetchImpl: FetchLike = async () => {
       calls++;
-      return { ok: true, status: 200, json: async () => ({ result: '사용자 정보 검증에 실패하였습니다.' }) };
+      return { ok: true, status: 200, text: async () => JSON.stringify({ result: '사용자 정보 검증에 실패하였습니다.' }) };
     };
     const client = new LawGoKrClient({ oc: 'x', fetchImpl, delayMs: 0 });
     await expect(client.search(TT, '육아휴직')).rejects.toBeInstanceOf(LawGoKrAuthError);
     expect(calls).toBe(1);
   });
 
+  it('미신청 API 안내 페이지(HTML)는 빈 결과가 아니라 권한 오류로 즉시 중단한다', async () => {
+    let calls = 0;
+    const fetchImpl: FetchLike = async () => {
+      calls++;
+      return {
+        ok: true,
+        status: 200,
+        text: async () => '<!DOCTYPE html><html><body>국가법령정보 공동활용 미신청된 목록/본문에 대한 접근입니다.</body></html>',
+      };
+    };
+    const client = new LawGoKrClient({ oc: 'x', fetchImpl, delayMs: 0 });
+    await expect(client.search(TT, '육아휴직')).rejects.toThrow(/ttSpecialDecc API가 신청되어 있지 않습니다/);
+    await expect(collectFromLawGoKr(client, { sources: ['TAX_TRIBUNAL'] })).rejects.toBeInstanceOf(LawGoKrAuthError);
+    expect(calls).toBe(2);
+  });
+
+  it('판결문 본문 속 단어로는 예외 유형을 판정하지 않는다 (민사·형사 판례 오분류 방지)', () => {
+    const raw = {
+      source: 'COURT' as const,
+      sourceId: '1',
+      docNo: '2011가합1',
+      title: '약정금',
+      decisionDate: '2013-12-13',
+      summary: '【원 고】 … 회사로부터 분할되면서 보증채무를 승계하였고 상시근로자 30명을 사용하여',
+      summaryIsExcerpt: true,
+      sections: [{ section: '판례내용', text: '회사로부터 분할되면서 보증채무를 승계하였고 상시근로자 30명을 사용하여' }],
+      statuteRefs: [],
+      url: null,
+    };
+    expect(buildCorpus([raw]).docs).toHaveLength(0);
+  });
+
   it('수집 → 지식베이스 구축 전체 흐름 (가짜 API)', async () => {
     const fetchImpl: FetchLike = async (url) => ({
       ok: true,
       status: 200,
-      json: async () =>
-        url.includes('lawSearch')
-          ? listResponse
-          : { 사건번호: '조심 2024서 1234', 재결요지: '육아휴직자는 상시근로자 수에 포함하는 것이 타당함.' },
+      text: async () =>
+        JSON.stringify(
+          url.includes('lawSearch')
+            ? listResponse
+            : { 사건번호: '조심 2024서 1234', 재결요지: '육아휴직자는 상시근로자 수에 포함하는 것이 타당함.' },
+        ),
     });
     const client = new LawGoKrClient({ oc: 'x', fetchImpl, delayMs: 0 });
     const raws = await collectFromLawGoKr(client, { sources: ['TAX_TRIBUNAL'] });

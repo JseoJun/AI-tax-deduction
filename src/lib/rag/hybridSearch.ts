@@ -5,6 +5,7 @@
  * 2. 문단 단위 BM25(문자 2-gram) + Dense Vector(코사인) 순위를 RRF(k=60)로 병합해 순서를 정함
  * 3. relevanceScore 는 순위가 아닌 "절대 점수"로 계산 → 0.60 미만 문서는 반환하지 않음 (명세 7.2-9)
  *    - 예외 유형 핵심어 점수(서로 다른 핵심어 2개면 만점) 70% + 비고 문자 2-gram 일치율 30%
+ *    - 임베딩이 있으면 코사인 보정값과의 평균이 더 높을 때만 그 값을 사용 (점수를 낮추지 않음)
  *    - 임베딩이 있으면 코사인 유사도를 0~1로 보정해 절반씩 반영
  * 4. 문서별로 가장 관련 높은 문단 최대 3개를 근거로 함께 반환 (요약 단계의 Closed-Book 컨텍스트)
  */
@@ -141,8 +142,12 @@ export function searchPrecedents(corpus: Corpus, params: SearchParams): Retrieve
       extraTerms.length > 0 ? 0.7 * keyScore + 0.3 * noteSimilarity(context, extraTerms) : keyScore;
     const cosine =
       queryEmbedding && chunk.embedding ? cosineSimilarity(queryEmbedding, chunk.embedding) : null;
+    // 임베딩은 순위(RRF)에 반영하고, 절대 점수에서는 키워드로 놓친 의미상 일치를 끌어올리는 용도로만 사용
+    // (애매한 코사인 값이 키워드로 확실한 예규를 0.6 아래로 떨어뜨리지 않도록)
     const relevance =
-      cosine === null ? lexical : 0.5 * lexical + 0.5 * calibrateCosine(cosine, corpus.embeddingModel);
+      cosine === null
+        ? lexical
+        : Math.max(lexical, 0.5 * lexical + 0.5 * calibrateCosine(cosine, corpus.embeddingModel));
     return { chunk, bm25: bm25Scores.get(chunk.chunkId) ?? 0, cosine, lexical, relevance };
   });
 

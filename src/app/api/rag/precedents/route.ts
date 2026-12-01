@@ -43,6 +43,8 @@ export async function POST(req: NextRequest) {
   }
 
   try {
+    // companySize 는 명세 6.7 요청 형식에 맞춰 검증만 합니다. 수집된 예규·재결에 기업 규모 메타데이터가 없고,
+    // 상시근로자 수 산정 쟁점은 중소·중견 구분 없이 같은 해석이 적용되므로 검색 필터로 쓰지 않습니다.
     const { specialFlag, specialNote, targetYear } = parsed.data;
     // 외부 AI API로 나가는 텍스트는 모두 개인정보를 가린 값만 사용 (명세 1.4, 7.2-2)
     const maskedNote = maskPii(specialNote);
