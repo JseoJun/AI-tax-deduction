@@ -14,6 +14,7 @@ import {
   TableRow,
 } from '@/components/ui/table';
 import type { EmployeeJudgment, EmployeeRecord } from '@/schemas';
+import type { ManualDecisionMap } from './manual-decisions';
 import { formatCount, SectionHeading, WarningBanner } from './ui-bits';
 
 const CATEGORY_LABEL: Record<EmployeeJudgment['category'], string> = {
@@ -54,12 +55,15 @@ export function EmployeeRoster({
   employees,
   judgments,
   importWarnings = [],
+  manualDecisions = {},
   onSearchPrecedent,
 }: {
   employees: EmployeeRecord[];
   judgments: EmployeeJudgment[];
   /** 엑셀 업로드 직후 넘어온 행 단위 경고 (건너뛴 행 등) */
   importWarnings?: string[];
+  /** 세무사가 저장한 포함/제외 판단 */
+  manualDecisions?: ManualDecisionMap;
   onSearchPrecedent: (employee: EmployeeRecord) => void;
 }) {
   const [filter, setFilter] = useState<FilterKey>('ALL');
@@ -175,7 +179,8 @@ export function EmployeeRoster({
           <TableBody>
             {visible.map((employee) => {
               const judgment = judgmentById.get(employee.employeeId);
-              const needsReview = judgment?.category === 'NEEDS_REVIEW';
+              const manualEntry = manualDecisions[employee.employeeId];
+              const isSpecialCase = employee.specialFlag !== 'NONE' || judgment?.category === 'NEEDS_REVIEW';
               return (
                 <TableRow key={employee.employeeId}>
                   <TableCell className="font-mono text-xs">{employee.employeeId}</TableCell>
@@ -194,22 +199,34 @@ export function EmployeeRoster({
                     {SPECIAL_LABEL[employee.specialFlag]}
                   </TableCell>
                   <TableCell>
-                    {judgment ? (
-                      <Badge variant={CATEGORY_VARIANT[judgment.category]}>
-                        {CATEGORY_LABEL[judgment.category]}
-                      </Badge>
-                    ) : (
-                      '-'
-                    )}
+                    <span className="flex flex-wrap items-center gap-1">
+                      {judgment ? (
+                        <Badge variant={CATEGORY_VARIANT[judgment.category]}>
+                          {CATEGORY_LABEL[judgment.category]}
+                        </Badge>
+                      ) : null}
+                      {manualEntry ? (
+                        <Badge variant={manualEntry.decision === 'INCLUDE' ? 'default' : 'secondary'}>
+                          {manualEntry.decision === 'INCLUDE' ? '포함(수동)' : '제외(수동)'}
+                        </Badge>
+                      ) : null}
+                      {!judgment && !manualEntry ? '-' : null}
+                    </span>
                   </TableCell>
                   <TableCell className="whitespace-normal text-xs text-muted-foreground">
-                    {judgment?.reason ?? '-'}
+                    {manualEntry
+                      ? `${manualEntry.decision === 'INCLUDE' ? '세무사 판단: 포함' : '세무사 판단: 제외'}${
+                          manualEntry.decidedAt
+                            ? ` (${new Date(manualEntry.decidedAt).toLocaleDateString('ko-KR')})`
+                            : ''
+                        }${judgment?.reason ? ` · ${judgment.reason}` : ''}`
+                      : (judgment?.reason ?? '-')}
                   </TableCell>
                   <TableCell>
-                    {needsReview ? (
+                    {isSpecialCase ? (
                       <Button size="xs" variant="outline" onClick={() => onSearchPrecedent(employee)}>
                         <Search />
-                        예규 검색
+                        {manualEntry ? '판단 변경' : '예규 검토'}
                       </Button>
                     ) : null}
                   </TableCell>
