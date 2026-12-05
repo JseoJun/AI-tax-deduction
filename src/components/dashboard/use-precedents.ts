@@ -1,23 +1,24 @@
-'use client';
+﻿'use client';
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiRequestError, searchPrecedents } from '@/lib/api-client';
-import type { CompanyProfile, EmployeeRecord, RagPrecedentResponse } from '@/schemas';
+import type { CompanyProfile, EmployeeRecord } from '@/schemas';
+import type { PrecedentSearchResult } from '@/lib/api-client';
 
 interface PrecedentState {
   key: string | null;
-  data: RagPrecedentResponse | null;
+  data: PrecedentSearchResult | null;
   error: string | null;
 }
 
 /**
- * 특수 케이스 직원 1명에 대한 예규 검색 상태 훅.
+ * 韸轨垬 旒€鞚挫姢 歆侅洂 1氇呾棎 雽€頃?鞓堦窚 瓴€靸?靸來儨 頉?
  *
- * - API 호출은 `/api/rag/precedents` 만 사용합니다. (최종 판정은 하지 않음)
- * - 직원 정보 중 서버로 보내는 값은 specialFlag / specialNote / targetYear / companySize 뿐입니다.
- * - reload() 로 같은 직원을 다시 검색할 수 있습니다. (이전 구현의 '다시 검색' 무동작 버그 수정)
- * - 결과는 요청 키(employee+flag+year+nonce)와 함께 보관해, 조건이 바뀌는 즉시 화면에서
- *   이전 결과가 사라지도록 합니다. (effect 안에서 동기 setState 를 하지 않기 위함)
+ * - API 順胳稖鞚€ `/api/rag/precedents` 毵?靷毄頃╇媹雼? (斓滌 韺愳爼鞚€ 頃橃 鞎婌潓)
+ * - 歆侅洂 鞝曤炒 欷?靹滊矂搿?氤措偞電?臧掛潃 specialFlag / specialNote / targetYear / companySize 肟愳瀰雼堧嫟.
+ * - reload() 搿?臧欖潃 歆侅洂鞚?雼れ嫓 瓴€靸夗暊 靾?鞛堨姷雼堧嫟. (鞚挫爠 甑槃鞚?'雼れ嫓 瓴€靸? 氍措彊鞛?氩勱犯 靾橃爼)
+ * - 瓴瓣臣電?鞖旍箔 韨?employee+flag+year+nonce)鞕€ 頃粯 氤搓磤頃? 臁瓣贝鞚?氚旊€岆姅 歃夓嫓 頇旊┐鞐愳劀
+ *   鞚挫爠 瓴瓣臣臧€ 靷澕歆€霃勲 頃╇媹雼? (effect 鞎堨棎靹?霃欔赴 setState 毳?頃橃 鞎婈赴 鞙勴暔)
  */
 export function usePrecedents({
   employee,
@@ -69,7 +70,7 @@ export function usePrecedents({
           error:
             caught instanceof ApiRequestError
               ? caught.message
-              : '예규 검색 중 알 수 없는 오류가 발생했습니다.',
+              : '鞓堦窚 瓴€靸?欷?鞎?靾?鞐嗠姅 鞓る臧€ 氚滌儩頄堨姷雼堧嫟.',
         });
       });
 

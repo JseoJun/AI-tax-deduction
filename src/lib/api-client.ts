@@ -1,6 +1,6 @@
 import { z } from 'zod';
 import { ColumnMappingResponseSchema, RagPrecedentResponseSchema } from '@/schemas';
-import type { RagPrecedentRequest, RagPrecedentResponse } from '@/schemas';
+import type { PrecedentItem, RagPrecedentRequest } from '@/schemas';
 
 /**
  * 프론트엔드 → Next.js API 호출 모듈.
@@ -26,12 +26,12 @@ export class ApiRequestError extends Error {
 
 const DEFAULT_TIMEOUT_MS = 20_000;
 
-async function postJson<T extends z.ZodTypeAny>(
+async function requestJson<T extends z.ZodTypeAny>(
   url: string,
   body: unknown,
   schema: T,
   options: { timeoutMs?: number; signal?: AbortSignal } = {},
-): Promise<z.infer<T>> {
+): Promise<{ data: z.infer<T>; raw: unknown }> {
   const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -72,7 +72,7 @@ async function postJson<T extends z.ZodTypeAny>(
         'CLIENT_SCHEMA_MISMATCH',
       );
     }
-    return parsed.data;
+    return { data: parsed.data, raw: payload };
   } catch (error) {
     if (error instanceof ApiRequestError) throw error;
     if (error instanceof DOMException && error.name === 'AbortError') {
@@ -107,7 +107,12 @@ export async function mapColumns(
   headers: string[],
   options: { signal?: AbortSignal } = {},
 ): Promise<ColumnMappingResult> {
-  const data = await postJson('/api/map-columns', { headers }, MapColumnsResponseSchema, options);
+  const { data } = await requestJson(
+    '/api/map-columns',
+    { headers },
+    MapColumnsResponseSchema,
+    options,
+  );
   return {
     source: data.source === 'AI' ? 'AI' : 'KEYWORD_FALLBACK',
     mapping: data.mapping,
@@ -119,9 +124,55 @@ export async function mapColumns(
 // 2. 예규 검색 API
 // ─────────────────────────────────────────────────────────────
 
+/**
+ * 예규 사례 + 원문 URL.
+ *
+ * ⚠️ 현재 서버(RAG API) 응답 스키마에는 `url` 필드가 없어서 값이 내려오지 않습니다.
+ *    (필요한 변경: `src/schemas` 의 PrecedentItem·RagPrecedentResponseSchema 에 url 추가 +
+ *     `src/lib/rag/extract.ts` 의 toPrecedentItem() 에서 doc.url 전달)
+ *    그때까지는 url 이 undefined 이고, 화면에는 '원문 보기' 링크가 나오지 않습니다.
+ */
+export interface PrecedentWithUrl extends PrecedentItem {
+  /** 원문 링크 (서버가 내려줄 때만 존재). http(s) 만 사용합니다. */
+  url?: string | null;
+}
+
+export interface PrecedentSearchResult {
+  exceptionReason: string;
+  precedents: PrecedentWithUrl[];
+}
+
+/** zod 가 모르는 필드(url)를 잘라내므로, 원본 JSON 에서 docId 기준으로 다시 붙여 줍니다. */
+function pickUrlByDocId(raw: unknown, docId: string): string | null {
+  if (!raw || typeof raw !== 'object') return null;
+  const list = (raw as { precedents?: unknown }).precedents;
+  if (!Array.isArray(list)) return null;
+
+  const hit = list.find(
+    (item): item is { docId?: unknown; url?: unknown } =>
+      Boolean(item) && typeof item === 'object' && (item as { docId?: unknown }).docId === docId,
+  );
+  if (!hit) return null;
+
+  return typeof hit.url === 'string' ? hit.url : null;
+}
+
 export async function searchPrecedents(
   request: RagPrecedentRequest,
   options: { signal?: AbortSignal } = {},
-): Promise<RagPrecedentResponse> {
-  return postJson('/api/rag/precedents', request, RagPrecedentResponseSchema, options);
+): Promise<PrecedentSearchResult> {
+  const { data, raw } = await requestJson(
+    '/api/rag/precedents',
+    request,
+    RagPrecedentResponseSchema,
+    options,
+  );
+
+  return {
+    exceptionReason: data.exceptionReason,
+    precedents: data.precedents.map((precedent) => ({
+      ...precedent,
+      url: pickUrlByDocId(raw, precedent.docId),
+    })),
+  };
 }

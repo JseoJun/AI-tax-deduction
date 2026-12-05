@@ -21,11 +21,21 @@ export function CreditResultPanel({
   company,
   result,
   rule,
+  isRuleOverridden = false,
+  isRuleFallback = false,
+  onSaveRule,
+  onResetRule,
   onOpenPrecedent,
 }: {
   company: CompanyProfile;
   result: CalculationResult;
   rule: TaxRuleTable;
+  /** 세무사가 저장한 수정 규칙표를 쓰고 있는지 */
+  isRuleOverridden?: boolean;
+  /** 기본 규칙표가 없어 fallback 으로 계산 중인지 */
+  isRuleFallback?: boolean;
+  onSaveRule?: (next: TaxRuleTable) => void;
+  onResetRule?: () => void;
   onOpenPrecedent?: (employeeId: string) => void;
 }) {
   const [ruleOpen, setRuleOpen] = useState(false);
@@ -85,10 +95,13 @@ export function CreditResultPanel({
         <CardHeader>
           <CardTitle className="flex flex-wrap items-center justify-between gap-2">
             <span>공제 계산 근거</span>
-            <Button size="sm" variant="outline" onClick={() => setRuleOpen(true)}>
-              <FileText />
-              규칙 테이블 보기
-            </Button>
+            <span className="flex flex-wrap items-center gap-1.5">
+              {isRuleOverridden ? <Badge variant="secondary">수정된 규칙표 사용 중</Badge> : null}
+              <Button size="sm" variant="outline" onClick={() => setRuleOpen(true)}>
+                <FileText />
+                규칙 테이블 보기 / 수정
+              </Button>
+            </span>
           </CardTitle>
         </CardHeader>
         <CardContent className="space-y-2 text-sm">
@@ -145,7 +158,15 @@ export function CreditResultPanel({
         </div>
       ) : null}
 
-      <RuleTableDialog open={ruleOpen} onOpenChange={setRuleOpen} rule={rule} />
+      <RuleTableDialog
+        open={ruleOpen}
+        onOpenChange={setRuleOpen}
+        rule={rule}
+        isOverridden={isRuleOverridden}
+        isFallback={isRuleFallback}
+        onSave={(next) => onSaveRule?.(next)}
+        onResetToDefault={onResetRule}
+      />
     </div>
   );
 }
