@@ -13,6 +13,17 @@ const TOTAL_BUDGET_MS = 5000;
 const EMBEDDING_BUDGET_MS = 1500;
 const MIN_LLM_BUDGET_MS = 1200;
 
+/**
+ * 응답 검증: 명세 6.8 RagPrecedentResponseSchema 에 원문 링크(url)만 추가.
+ * 기본 스키마로 검증하면 url 이 잘려 나가므로 항목 스키마를 확장합니다. (url 은 https 공개 주소 또는 null)
+ */
+const PrecedentItemSchema = RagPrecedentResponseSchema.shape.precedents.element.extend({
+  url: z.string().regex(/^https:\/\//).nullable(),
+});
+const ResponseSchema = RagPrecedentResponseSchema.extend({
+  precedents: z.array(PrecedentItemSchema).max(3),
+});
+
 const RequestSchema = z.object({
   specialFlag: z.enum(['PARENTAL_LEAVE', 'PART_TIME_PRO_RATA', 'BUSINESS_SUCCESSION', 'REHIRED_SAME_YEAR']),
   specialNote: z.string().max(2000).optional(),
@@ -77,7 +88,7 @@ export async function POST(req: NextRequest) {
     });
 
     // 4. 최종 응답 스키마 무결성 검증
-    const validated = RagPrecedentResponseSchema.safeParse({ exceptionReason: rule.reason, precedents });
+    const validated = ResponseSchema.safeParse({ exceptionReason: rule.reason, precedents });
     if (!validated.success) {
       return NextResponse.json(
         { error: 'RAG_SCHEMA_VIOLATION', message: '검색된 예규의 인용 무결성 검증에 실패하여 결과를 차단했습니다.' },

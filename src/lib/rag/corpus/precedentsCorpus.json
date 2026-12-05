@@ -18,7 +18,7 @@
     "조세특례제한법 시행령 제23조",
     "소득세법 시행령 제196조"
    ],
-   "url": "https://www.law.go.kr/DRF/lawService.do?target=ttSpecialDecc&ID=2102123&type=HTML",
+   "url": "https://www.law.go.kr/LSW/specialDeccInfoP.do?specialDeccSeq=2102123&trbClsCd=360101",
    "flags": [
     "PARENTAL_LEAVE"
    ]
@@ -74,7 +74,7 @@
     "조세특례제한법 제29조의7 제2항",
     "조세특례제한법 시행령제23조"
    ],
-   "url": "https://www.law.go.kr/DRF/lawService.do?target=ttSpecialDecc&ID=2076559&type=HTML",
+   "url": "https://www.law.go.kr/LSW/specialDeccInfoP.do?specialDeccSeq=2076559&trbClsCd=360101",
    "flags": [
     "BUSINESS_SUCCESSION"
    ]
@@ -112,7 +112,7 @@
     "법인세법 제44조의3 제2항",
     "법인세법 시행령 제80조의4 제2항"
    ],
-   "url": "https://www.law.go.kr/DRF/lawService.do?target=prec&ID=618289&type=HTML",
+   "url": "https://www.law.go.kr/LSW/precInfoP.do?precSeq=618289",
    "flags": [
     "BUSINESS_SUCCESSION"
    ]
@@ -379,7 +379,7 @@
    "repealedYear": null,
    "summary": "쟁점: 피합병법인의 고용창출투자세액공제에 대한 합병법인의 승계 이월공제 여부 및 상시근로자수 계산 방법 (판단 본문은 원문 확인 필요)",
    "statuteRefs": [],
-   "url": "https://www.law.go.kr/DRF/lawService.do?target=prec&ID=344522&type=HTML",
+   "url": "https://www.law.go.kr/LSW/precInfoP.do?precSeq=344522",
    "flags": [
     "BUSINESS_SUCCESSION"
    ]
@@ -548,7 +548,7 @@
    "repealedYear": null,
    "summary": "쟁점추가공제액을 공제하여야 한다는 청구법인의 주장은 해당 법문을 확장해석하거나 유추해석한 것으로 보이고, 이 건의 경우 그렇게 해야 할 특별한 사정이나 합리적 이유가 있다고는 보이지 아니하므로 이에 대한 청구주장은 받아들이기 어려움.",
    "statuteRefs": [],
-   "url": "https://www.law.go.kr/DRF/lawService.do?target=ttSpecialDecc&ID=917532&type=HTML",
+   "url": "https://www.law.go.kr/LSW/specialDeccInfoP.do?specialDeccSeq=917532&trbClsCd=360101",
    "flags": [
     "BUSINESS_SUCCESSION"
    ]

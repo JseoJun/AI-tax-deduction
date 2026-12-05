@@ -70,13 +70,31 @@ export function fallbackSummary(result: RetrievedDoc): string {
   return text.length > SUMMARY_MAX_CHARS ? `${text.slice(0, SUMMARY_MAX_CHARS - 1)}…` : text;
 }
 
-export function toPrecedentItem(result: RetrievedDoc, summary?: string): PrecedentItem {
+/** 응답 항목: 명세 6.7 PrecedentItem + 원문 링크(url, 없으면 null) */
+export type PrecedentItemWithUrl = PrecedentItem & { url: string | null };
+
+/** 지식베이스의 원문 주소 중 https 공개 주소만 응답에 포함 (그 외 형식은 null) */
+export function safeSourceUrl(url: string | null | undefined): string | null {
+  if (!url) return null;
+  try {
+    const parsed = new URL(url);
+    if (parsed.protocol !== 'https:') return null;
+    // law.go.kr/DRF/ 주소는 Open API 인증값이 있어야 열리므로 사용자에게 주지 않음
+    if (parsed.pathname.startsWith('/DRF/')) return null;
+    return parsed.toString();
+  } catch {
+    return null;
+  }
+}
+
+export function toPrecedentItem(result: RetrievedDoc, summary?: string): PrecedentItemWithUrl {
   return {
     docId: result.doc.docId,
     title: result.doc.title,
     summary: summary ?? fallbackSummary(result),
     relevanceScore: result.relevanceScore,
     citation: buildCitation(result),
+    url: safeSourceUrl(result.doc.url),
   };
 }
 
@@ -126,7 +144,7 @@ export async function summarizePrecedents(
   results: RetrievedDoc[],
   situation: string,
   options: { llm?: LlmCall | null; signal?: AbortSignal } = {},
-): Promise<{ precedents: PrecedentItem[]; llmUsed: boolean }> {
+): Promise<{ precedents: PrecedentItemWithUrl[]; llmUsed: boolean }> {
   const llm = options.llm === undefined ? (getAiProvider() ? defaultLlmCall : null) : options.llm;
   // 제목만 있는 문서(국세청·재정경제부 해석)는 요약할 판단 내용이 없어 LLM에 보내지 않음
   // (제목을 바꿔 쓴 문장이 예규 결론처럼 보이는 것을 방지)
