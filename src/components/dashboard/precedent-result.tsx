@@ -1,10 +1,11 @@
 'use client';
 
-import { Loader2, Search } from 'lucide-react';
+import { ExternalLink, Loader2, Search } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import { Card, CardContent, CardHeader, CardTitle } from '@/components/ui/card';
-import type { RagPrecedentResponse } from '@/schemas';
+import type { PrecedentSearchResult } from '@/lib/api-client';
+import { hasAnyOfficialUrl, toSafeHttpUrl } from './precedent-url';
 import { EmptyState, WarningBanner } from './ui-bits';
 
 /**
@@ -12,6 +13,7 @@ import { EmptyState, WarningBanner } from './ui-bits';
  *
  * Drawer(직원 명부에서 열기)와 탭(법령·중복 점검) 양쪽에서 같은 UI 를 씁니다.
  * 여기서는 어떤 판정도 내리지 않고, 검색된 예규 원문 요약만 보여줍니다.
+ * 원문 링크(url)는 서버가 실제 값으로 내려줄 때만 표시하며, 없으면 아무것도 표시하지 않습니다.
  */
 export function PrecedentResult({
   loading,
@@ -21,7 +23,7 @@ export function PrecedentResult({
 }: {
   loading: boolean;
   error: string | null;
-  data: RagPrecedentResponse | null;
+  data: PrecedentSearchResult | null;
   onRetry?: () => void;
 }) {
   return (
@@ -55,26 +57,47 @@ export function PrecedentResult({
               description="국세법령정보시스템에서 직접 확인하세요. 확인되지 않은 사례를 임의로 추정하지 않습니다."
             />
           ) : (
-            data.precedents.map((precedent) => (
-              <Card key={precedent.docId}>
-                <CardHeader>
-                  <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
-                    {precedent.title}
-                    <Badge variant="secondary">
-                      관련도 {Math.round(precedent.relevanceScore * 100)}%
-                    </Badge>
-                  </CardTitle>
-                </CardHeader>
-                <CardContent className="space-y-1.5 text-xs">
-                  <p className="leading-relaxed">{precedent.summary}</p>
-                  <p className="font-mono text-[0.7rem] text-muted-foreground">
-                    {precedent.docId}
-                  </p>
-                  <p className="text-muted-foreground">{precedent.citation}</p>
-                </CardContent>
-              </Card>
-            ))
+            data.precedents.map((precedent) => {
+              const officialUrl = toSafeHttpUrl(precedent.url);
+              return (
+                <Card key={precedent.docId}>
+                  <CardHeader>
+                    <CardTitle className="flex flex-wrap items-center gap-2 text-sm">
+                      {precedent.title}
+                      <Badge variant="secondary">
+                        관련도 {Math.round(precedent.relevanceScore * 100)}%
+                      </Badge>
+                    </CardTitle>
+                  </CardHeader>
+                  <CardContent className="space-y-1.5 text-xs">
+                    <p className="leading-relaxed">{precedent.summary}</p>
+                    <p className="font-mono text-[0.7rem] text-muted-foreground">
+                      {precedent.docId}
+                    </p>
+                    <p className="text-muted-foreground">{precedent.citation}</p>
+                    {officialUrl ? (
+                      <a
+                        className="inline-flex items-center gap-1 text-[0.7rem] font-medium text-foreground underline underline-offset-2 hover:text-muted-foreground"
+                        href={officialUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        aria-label={`${precedent.title} 원문 보기 (새 탭에서 열림)`}
+                      >
+                        원문 보기
+                        <ExternalLink className="size-3" />
+                      </a>
+                    ) : null}
+                  </CardContent>
+                </Card>
+              );
+            })
           )}
+
+          {data.precedents.length > 0 && !hasAnyOfficialUrl(data.precedents) ? (
+            <p className="text-[0.7rem] text-muted-foreground">
+              ※ 원문 링크는 예규 API 가 url 을 제공하면 자동으로 표시됩니다. (현재 미연동)
+            </p>
+          ) : null}
 
           <p className="text-[0.7rem] leading-relaxed text-muted-foreground">
             ※ 검색 결과는 참고 자료입니다. 산입 여부·공제 가능 여부에 대한 최종 판단과 책임은

@@ -1,10 +1,11 @@
 'use client';
 
 import { Dialog as DialogPrimitive } from '@base-ui/react/dialog';
-import { ExternalLink, Loader2, RotateCcw, X } from 'lucide-react';
+import { Ban, Check, ExternalLink, Loader2, RotateCcw, X } from 'lucide-react';
 import { Badge } from '@/components/ui/badge';
 import { Button } from '@/components/ui/button';
 import type { CompanyProfile, EmployeeRecord } from '@/schemas';
+import type { ManualDecision, ManualDecisionEntry } from './manual-decisions';
 import { PrecedentResult } from './precedent-result';
 import { InfoRow, LEGAL_REVIEW_LABEL } from './ui-bits';
 import { usePrecedents } from './use-precedents';
@@ -37,14 +38,28 @@ export function PrecedentDrawer({
   company,
   open,
   onOpenChange,
+  decision,
+  onDecide,
+  onClearDecision,
 }: {
   employee: EmployeeRecord | null;
   judgmentReason?: string;
   company: CompanyProfile;
   open: boolean;
   onOpenChange: (open: boolean) => void;
+  /** 현재 저장된 세무사 판단 (없으면 미판단) */
+  decision?: ManualDecisionEntry;
+  /** 세무사가 포함/제외를 선택하면 호출됩니다. */
+  onDecide?: (decision: ManualDecision, precedentDocIds: string[]) => void;
+  /** 판단을 취소하면 호출됩니다. */
+  onClearDecision?: () => void;
 }) {
   const { data, loading, error, reload } = usePrecedents({ employee, company, enabled: open });
+
+  const precedentDocIds = data?.precedents.map((precedent) => precedent.docId) ?? [];
+  const decidedAtText = decision?.decidedAt
+    ? new Date(decision.decidedAt).toLocaleString('ko-KR')
+    : '';
 
   return (
     <DialogPrimitive.Root open={open} onOpenChange={onOpenChange}>
@@ -82,6 +97,11 @@ export function PrecedentDrawer({
                 </Badge>
                 <Badge variant="outline">{CONTRACT_LABEL[employee.contractType]}</Badge>
                 {employee.isExecutive ? <Badge variant="outline">임원</Badge> : null}
+                {decision ? (
+                  <Badge variant={decision.decision === 'INCLUDE' ? 'default' : 'secondary'}>
+                    세무사 판단: {decision.decision === 'INCLUDE' ? '포함' : '제외'}
+                  </Badge>
+                ) : null}
               </div>
 
               <div className="rounded-lg bg-muted/50 px-3 py-2">
@@ -126,6 +146,56 @@ export function PrecedentDrawer({
                 data={data}
                 onRetry={reload}
               />
+
+              {onDecide ? (
+                <div className="space-y-2 rounded-lg border border-border px-3 py-2">
+                  <p className="text-xs font-semibold">세무사 판단 (포함 / 제외)</p>
+                  <p className="text-[0.7rem] leading-relaxed text-muted-foreground">
+                    AI는 판단하지 않습니다. 위 예규를 확인한 뒤 세무사가 직접 선택하세요.
+                    선택하면 바로 저장되고, 기존 계산 엔진이 금액을 다시 계산합니다.
+                  </p>
+                  <div className="flex flex-wrap items-center gap-2">
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={decision?.decision === 'INCLUDE' ? 'default' : 'outline'}
+                      aria-pressed={decision?.decision === 'INCLUDE'}
+                      onClick={() => onDecide('INCLUDE', precedentDocIds)}
+                    >
+                      <Check />
+                      포함
+                    </Button>
+                    <Button
+                      type="button"
+                      size="sm"
+                      variant={decision?.decision === 'EXCLUDE' ? 'destructive' : 'outline'}
+                      aria-pressed={decision?.decision === 'EXCLUDE'}
+                      onClick={() => onDecide('EXCLUDE', precedentDocIds)}
+                    >
+                      <Ban />
+                      제외
+                    </Button>
+                    {decision && onClearDecision ? (
+                      <Button type="button" size="sm" variant="ghost" onClick={onClearDecision}>
+                        판단 취소
+                      </Button>
+                    ) : null}
+                  </div>
+                  {decision ? (
+                    <p className="text-[0.7rem] leading-relaxed text-muted-foreground">
+                      현재 판단: <b>{decision.decision === 'INCLUDE' ? '포함' : '제외'}</b>
+                      {decidedAtText ? ` · ${decidedAtText}` : ''}
+                      {decision.precedentDocIds.length > 0
+                        ? ` · 근거 예규 ${decision.precedentDocIds.length}건`
+                        : ''}
+                    </p>
+                  ) : (
+                    <p className="text-[0.7rem] text-muted-foreground">
+                      아직 판단이 없어 이 직원은 집계에서 제외된 상태입니다.
+                    </p>
+                  )}
+                </div>
+              ) : null}
 
               <div className="mt-auto border-t pt-2">
                 <a

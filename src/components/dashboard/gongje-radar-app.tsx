@@ -29,14 +29,34 @@ import {
   saveEmployees,
   savePreviousRoster,
 } from '@/lib/storage';
-import type { CompanyProfile, EmployeeRecord } from '@/schemas';
+import type { CompanyProfile, EmployeeRecord, TaxRuleTable } from '@/schemas';
 import { CompanyProfileForm } from './company-profile-form';
 import { CompliancePanel } from './compliance-panel';
 import { CreditResultPanel } from './credit-result-panel';
 import { EmployeeRoster } from './employee-roster';
 import { ExcelUploadPanel } from './excel-upload-panel';
+import {
+  applyManualDecisions,
+  clearManualDecisions,
+  decisionOf,
+  loadManualDecisions,
+  saveManualDecisions,
+  withDecision,
+  withoutDecision,
+  type ManualDecision,
+  type ManualDecisionMap,
+} from './manual-decisions';
 import { PostCarePanel } from './post-care-panel';
 import { PrecedentDrawer } from './precedent-drawer';
+import {
+  clearRuleOverrides,
+  loadRuleOverrides,
+  pickRule,
+  saveRuleOverrides,
+  withRuleOverride,
+  withoutRuleOverride,
+  type RuleOverrideMap,
+} from './rule-overrides';
 import { RosterDiffPanel } from './roster-diff-panel';
 import { SimulationPanel } from './simulation-panel';
 import { LEGAL_REVIEW_LABEL, WarningBanner, formatCount, formatWonShort } from './ui-bits';
@@ -69,6 +89,10 @@ export function GongjeRadarApp() {
   const [drawerEmployeeId, setDrawerEmployeeId] = useState<string | null>(null);
   const [toast, setToast] = useState<string | null>(null);
   const [importWarnings, setImportWarnings] = useState<string[]>([]);
+  // 세무사가 직접 내린 포함/제외 판단 (AI 판단 아님) — localStorage 에 저장
+  const [manualDecisions, setManualDecisions] = useState<ManualDecisionMap>({});
+  // 세무사가 수정한 규칙 테이블 — localStorage 에 저장
+  const [ruleOverrides, setRuleOverrides] = useState<RuleOverrideMap>({});
   const [hydrated, setHydrated] = useState(false);
 
   // localStorage 는 브라우저에만 존재하므로, 마운트 이후에 한 번만 읽습니다.
@@ -83,6 +107,9 @@ export function GongjeRadarApp() {
     const hasStoredEmployees = Boolean(storedEmployees && storedEmployees.length > 0);
     if (hasStoredEmployees && storedEmployees) setEmployees(storedEmployees);
     setPreviousRoster(loadPreviousRoster());
+    // 세무사 판단 / 수정된 규칙표도 함께 복원합니다.
+    setManualDecisions(loadManualDecisions());
+    setRuleOverrides(loadRuleOverrides());
 
     // 데모용 딥링크: /?demo=1&tab=result 처럼 열면 샘플 27명으로 바로 확인할 수 있습니다.
     const params = new URLSearchParams(window.location.search);
@@ -117,6 +144,14 @@ export function GongjeRadarApp() {
     if (hydrated) saveEmployees(employees);
   }, [employees, hydrated]);
 
+  useEffect(() => {
+    if (hydrated) saveManualDecisions(manualDecisions);
+  }, [manualDecisions, hydrated]);
+
+  useEffect(() => {
+    if (hydrated) saveRuleOverrides(ruleOverrides);
+  }, [ruleOverrides, hydrated]);
+
   // 성공 안내는 4초 뒤 자동으로 사라집니다.
   useEffect(() => {
     if (!toast) return;
@@ -129,16 +164,50 @@ export function GongjeRadarApp() {
     [company.targetYear, company.region, company.size],
   );
 
-  // 선택한 조건(연도·지역·규모)에 맞는 규칙표가 없으면 기본 규칙으로 표시하되, 화면에 명시합니다.
-  const isFallbackRule = matchedRule === undefined;
-  const rule = matchedRule ?? DEFAULT_RULE;
+  // 우선순위: 세무사 수정값 → 기본 규칙 데이터 → 최후 기본값
+  // (선택한 조건에 맞는 규칙표가 없으면 기본 규칙으로 표시하되, 화면에 명시합니다.)
+  const pickedRule = useMemo(
+    () =>
+      pickRule({
+        year: company.targetYear,
+        region: company.region,
+        companySize: company.size,
+        base: matchedRule,
+        fallback: DEFAULT_RULE,
+        overrides: ruleOverrides,
+      }),
+    [company.targetYear, company.region, company.size, matchedRule, ruleOverrides],
+  );
 
-  const result = useMemo(() => calculateCredits(company, employees, rule), [company, employees, rule]);
+  const rule = pickedRule.rule;
+  const isFallbackRule = pickedRule.source === 'fallback';
+  const isRuleOverridden = pickedRule.source === 'override';
+
+  // 세무사가 '제외'한 직원은 목록에서 빼고, '포함'한 직원은 특수 표시만 해제해
+  // 기존 엔진이 그대로 판정하도록 합니다. (금액 계산은 엔진 담당)
+  const appliedManual = useMemo(
+    () => applyManualDecisions(employees, manualDecisions),
+    [employees, manualDecisions],
+  );
+  const effectiveEmployees = appliedManual.employees;
+
+  const appliedPreviousManual = useMemo(
+    () => (previousRoster ? applyManualDecisions(previousRoster, manualDecisions).employees : null),
+    [previousRoster, manualDecisions],
+  );
+
+  const result = useMemo(
+    () => calculateCredits(company, effectiveEmployees, rule),
+    [company, effectiveEmployees, rule],
+  );
 
   // 직전 명부 기준 금액도 같은 규칙 엔진으로 다시 산출합니다. (화면에서 직접 계산하지 않음)
   const previousResult = useMemo(
-    () => (previousRoster && previousRoster.length > 0 ? calculateCredits(company, previousRoster, rule) : null),
-    [company, previousRoster, rule],
+    () =>
+      appliedPreviousManual && appliedPreviousManual.length > 0
+        ? calculateCredits(company, appliedPreviousManual, rule)
+        : null,
+    [company, appliedPreviousManual, rule],
   );
 
   const drawerEmployee = useMemo(
@@ -158,6 +227,39 @@ export function GongjeRadarApp() {
     setDrawerEmployeeId(employeeId);
   }
 
+  /** 세무사가 예규를 확인한 뒤 직접 내린 포함/제외 판단을 저장합니다. */
+  function handleDecide(employeeId: string, decision: ManualDecision, precedentDocIds: string[]) {
+    setManualDecisions((prev) => withDecision(prev, employeeId, decision, precedentDocIds));
+    setToast(
+      decision === 'INCLUDE'
+        ? '포함으로 저장했습니다. 금액을 다시 계산했습니다.'
+        : '제외로 저장했습니다. 금액을 다시 계산했습니다.',
+    );
+  }
+
+  function handleClearDecision(employeeId: string) {
+    setManualDecisions((prev) => withoutDecision(prev, employeeId));
+    setToast('판단을 취소했습니다. 금액을 다시 계산했습니다.');
+  }
+
+  /** 규칙 테이블 수정값을 저장합니다. 저장 즉시 엔진이 새 규칙표로 다시 계산합니다. */
+  function handleSaveRule(next: TaxRuleTable) {
+    setRuleOverrides((prev) =>
+      withRuleOverride(prev, {
+        ...next,
+        year: company.targetYear,
+        region: company.region,
+        companySize: company.size,
+      }),
+    );
+    setToast('규칙 테이블을 저장했습니다. 새 규칙으로 금액을 다시 계산했습니다.');
+  }
+
+  function handleResetRule() {
+    setRuleOverrides((prev) => withoutRuleOverride(prev, pickedRule.key));
+    setToast('규칙 테이블 수정값을 삭제하고 기본값으로 되돌렸습니다.');
+  }
+
   function loadMockData() {
     applyRoster(mockEmployees27);
     setToast(`샘플 직원 ${mockEmployees27.length}명을 불러왔습니다.`);
@@ -175,9 +277,13 @@ export function GongjeRadarApp() {
 
   function resetAll() {
     clearStorage();
+    clearManualDecisions();
+    clearRuleOverrides();
     setCompany(defaultCompanyProfile);
     setEmployees([]);
     setPreviousRoster(null);
+    setManualDecisions({});
+    setRuleOverrides({});
     setSelectedEmployeeId(null);
     setDrawerEmployeeId(null);
     setImportWarnings([]);
@@ -202,6 +308,12 @@ export function GongjeRadarApp() {
           <Badge variant="outline">{company.name || '회사명 미입력'}</Badge>
           <Badge variant="outline">{company.targetYear}년</Badge>
           <Badge variant="outline">{formatCount(employees.length)}</Badge>
+          {appliedManual.includedCount + appliedManual.excludedCount > 0 ? (
+            <Badge variant="secondary">
+              수동 판단: 포함 {appliedManual.includedCount} · 제외 {appliedManual.excludedCount}
+            </Badge>
+          ) : null}
+          {isRuleOverridden ? <Badge variant="secondary">규칙표 수정값 사용 중</Badge> : null}
           {result.isRuleVerified ? (
             <Badge variant="outline">규칙 검수 완료</Badge>
           ) : (
@@ -308,6 +420,7 @@ export function GongjeRadarApp() {
             employees={employees}
             judgments={result.employeeJudgments}
             importWarnings={importWarnings}
+            manualDecisions={manualDecisions}
             onSearchPrecedent={(employee) => openPrecedentDrawer(employee.employeeId)}
           />
         </TabsContent>
@@ -317,12 +430,21 @@ export function GongjeRadarApp() {
             company={company}
             result={result}
             rule={rule}
+            isRuleOverridden={isRuleOverridden}
+            isRuleFallback={isFallbackRule}
+            onSaveRule={handleSaveRule}
+            onResetRule={handleResetRule}
             onOpenPrecedent={openPrecedentDrawer}
           />
         </TabsContent>
 
         <TabsContent value="simulation">
-          <SimulationPanel company={company} employees={employees} rule={rule} result={result} />
+          <SimulationPanel
+            company={company}
+            employees={effectiveEmployees}
+            rule={rule}
+            result={result}
+          />
         </TabsContent>
 
         <TabsContent value="compliance">
@@ -346,7 +468,12 @@ export function GongjeRadarApp() {
         </TabsContent>
 
         <TabsContent value="postcare">
-          <PostCarePanel company={company} employees={employees} result={result} rule={rule} />
+          <PostCarePanel
+            company={company}
+            employees={effectiveEmployees}
+            result={result}
+            rule={rule}
+          />
         </TabsContent>
       </Tabs>
 
@@ -355,6 +482,13 @@ export function GongjeRadarApp() {
         judgmentReason={drawerJudgmentReason}
         company={company}
         open={drawerEmployee !== null}
+        decision={drawerEmployeeId ? decisionOf(manualDecisions, drawerEmployeeId) : undefined}
+        onDecide={(decision, precedentDocIds) => {
+          if (drawerEmployeeId) handleDecide(drawerEmployeeId, decision, precedentDocIds);
+        }}
+        onClearDecision={() => {
+          if (drawerEmployeeId) handleClearDecision(drawerEmployeeId);
+        }}
         onOpenChange={(open) => {
           if (!open) setDrawerEmployeeId(null);
         }}

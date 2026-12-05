@@ -2,11 +2,12 @@
 
 import { useCallback, useEffect, useMemo, useState } from 'react';
 import { ApiRequestError, searchPrecedents } from '@/lib/api-client';
-import type { CompanyProfile, EmployeeRecord, RagPrecedentResponse } from '@/schemas';
+import type { CompanyProfile, EmployeeRecord } from '@/schemas';
+import type { PrecedentSearchResult } from '@/lib/api-client';
 
 interface PrecedentState {
   key: string | null;
-  data: RagPrecedentResponse | null;
+  data: PrecedentSearchResult | null;
   error: string | null;
 }
 
