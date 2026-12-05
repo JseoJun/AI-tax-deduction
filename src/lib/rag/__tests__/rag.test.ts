@@ -1,6 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { seedCorpus } from '../corpusStore';
-import { buildCitation, isGroundedSummary, summarizePrecedents, type LlmCall } from '../extract';
+import { buildCitation, isGroundedSummary, safeSourceUrl, summarizePrecedents, type LlmCall } from '../extract';
 import { tagFlags } from '../flagTaxonomy';
 import { calibrateCosine, keyTermScore, MIN_RELEVANCE, noteSimilarity, searchPrecedents } from '../hybridSearch';
 import { buildCorpus, collectFromLawGoKr } from '../ingest';
@@ -11,6 +11,7 @@ import {
   LawGoKrAuthError,
   LawGoKrClient,
   normalizeDocument,
+  publicUrl,
   SOURCE_CONFIGS,
   type FetchLike,
 } from '../sources/lawGoKr';
@@ -100,7 +101,7 @@ describe('law.go.kr 응답 파싱', () => {
     expect(raw.decisionDate).toBe('2024-09-12');
     expect(raw.summary).toBe('육아휴직 중인 근로자도\n상시근로자 수에 포함하는 것이 타당함.');
     expect(raw.statuteRefs).toContain('조세특례제한법 시행령 제26조의8');
-    expect(raw.url).toBe('https://www.law.go.kr/DRF/lawService.do?target=ttSpecialDecc&ID=1018160');
+    expect(raw.url).toBe('https://www.law.go.kr/LSW/specialDeccInfoP.do?specialDeccSeq=1018160&trbClsCd=360101');
   });
 
   it('본문 응답의 빈 값이 목록의 청구번호를 덮어쓰지 않는다 (실제 조세심판원 응답 형태)', () => {
@@ -122,7 +123,9 @@ describe('law.go.kr 응답 파싱', () => {
       null,
       TT,
     )!;
-    expect(raw.url).toBe('https://www.law.go.kr/DRF/lawService.do?target=ttSpecialDecc&ID=2102123&type=HTML');
+    // 인증값(OC)이 필요한 DRF 링크 대신 누구나 열 수 있는 공개 페이지 주소를 저장
+    expect(raw.url).toBe('https://www.law.go.kr/LSW/specialDeccInfoP.do?specialDeccSeq=2102123&trbClsCd=360101');
+    expect(raw.url).not.toContain('OC=');
   });
 
   it('국세청 해석은 목록만으로 문서를 만들고 원문 링크를 쓴다', () => {
@@ -204,6 +207,38 @@ describe('law.go.kr 응답 파싱', () => {
     expect(corpus.docs.map((doc) => doc.docId)).toEqual(['조심2024서1234']); // 질의어 중복 제거
     expect(corpus.docs[0].flags).toEqual(['PARENTAL_LEAVE']);
     expect(corpus.chunks.length).toBeGreaterThan(0);
+  });
+});
+
+describe('예규 원문 링크 (url)', () => {
+  it('출처별로 로그인 없이 열리는 공개 주소를 만든다', () => {
+    expect(publicUrl('COURT', '618289', '/DRF/lawService.do?OC=x&target=prec&ID=618289')).toBe(
+      'https://www.law.go.kr/LSW/precInfoP.do?precSeq=618289',
+    );
+    expect(
+      publicUrl('NTS_INTERPRETATION', '2210473', 'https://taxlaw.nts.go.kr/qt/USEQTA002P.do?ntstDcmId=200000000000014881'),
+    ).toBe('https://taxlaw.nts.go.kr/qt/USEQTA002P.do?ntstDcmId=200000000000014881');
+    // 인증이 필요한 DRF 주소만 있으면 링크를 주지 않음
+    expect(publicUrl('NTS_INTERPRETATION', '1', '/DRF/lawService.do?target=ntsCgmExpc&ID=1')).toBeNull();
+  });
+
+  it('응답 항목에는 https 공개 주소만 담고, 그 외는 null', () => {
+    expect(safeSourceUrl('https://taxlaw.nts.go.kr/qt/USEQTA002P.do?ntstDcmId=1')).toBe(
+      'https://taxlaw.nts.go.kr/qt/USEQTA002P.do?ntstDcmId=1',
+    );
+    expect(safeSourceUrl('https://www.law.go.kr/DRF/lawService.do?target=prec&ID=1')).toBeNull();
+    expect(safeSourceUrl('javascript:alert(1)')).toBeNull();
+    expect(safeSourceUrl('http://example.com')).toBeNull();
+    expect(safeSourceUrl(null)).toBeNull();
+  });
+
+  it('검색 결과 항목에 url 이 포함된다 (요약 실패·LLM 미사용 경로 포함)', async () => {
+    const [first] = searchPrecedents(
+      { ...fixtureCorpus, docs: fixtureCorpus.docs.map((doc) => ({ ...doc, url: `https://taxlaw.nts.go.kr/x?id=${doc.docId}` })) },
+      { specialFlag: 'PARENTAL_LEAVE', maskedNote: '', targetYear: 2026 },
+    );
+    const { precedents } = await summarizePrecedents([first], '육아휴직', { llm: null });
+    expect(precedents[0].url).toBe(`https://taxlaw.nts.go.kr/x?id=${encodeURIComponent(first.doc.docId)}`);
   });
 });
 

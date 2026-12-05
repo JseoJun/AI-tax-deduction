@@ -175,6 +175,23 @@ function absoluteLink(link: unknown): string | null {
   return url.toString();
 }
 
+/**
+ * 사용자가 로그인·인증값 없이 열 수 있는 원문 주소.
+ * API 응답의 상세링크(law.go.kr/DRF/...)는 OC 인증값이 있어야 열리므로 화면용으로 쓰지 않고,
+ * 국가법령정보센터 공개 페이지 주소로 바꿉니다. (2026-12 확인)
+ * - 조세심판원: /LSW/specialDeccInfoP.do?specialDeccSeq=일련번호&trbClsCd=360101
+ * - 판례:       /LSW/precInfoP.do?precSeq=일련번호
+ * - 국세청·재정경제부: 응답의 법령해석상세링크(taxlaw.nts.go.kr, 공개 페이지)
+ */
+export function publicUrl(source: SourceConfig['source'], sourceId: string, link: unknown): string | null {
+  const id = encodeURIComponent(sourceId);
+  if (source === 'TAX_TRIBUNAL') return `https://www.law.go.kr/LSW/specialDeccInfoP.do?specialDeccSeq=${id}&trbClsCd=360101`;
+  if (source === 'COURT') return `https://www.law.go.kr/LSW/precInfoP.do?precSeq=${id}`;
+  const absolute = absoluteLink(link);
+  // 인증이 필요한 DRF 주소는 사용자에게 보여 주지 않음
+  return absolute && !/law\.go\.kr\/DRF\//.test(absolute) ? absolute : null;
+}
+
 /** 목록 항목 + (선택) 본문 객체 → RawDocument */
 export function normalizeDocument(
   listItem: Json,
@@ -224,9 +241,7 @@ export function normalizeDocument(
     summaryIsExcerpt: !officialSummary,
     sections: uniqueSections.length > 0 ? uniqueSections : [{ section: '제목', text: title }],
     statuteRefs,
-    url:
-      absoluteLink(pickField(merged, config.linkKeys)) ??
-      `${BASE_URL}/lawService.do?target=${config.target}&ID=${encodeURIComponent(sourceId)}&type=HTML`,
+    url: publicUrl(config.source, sourceId, pickField(merged, config.linkKeys)),
   };
 }
 
