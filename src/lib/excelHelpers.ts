@@ -130,9 +130,9 @@ export function inferSpecialFlag(raw: unknown): SpecialFlag {
   if (code) return code;
 
   const compact = text.replace(/\s+/g, '');
-  if (/근로시간단축|단축근무|시간단축|단시간/.test(compact)) return 'PART_TIME_PRO_RATA';
-  if (/육아휴직|출산휴가|휴직/.test(compact)) return 'PARENTAL_LEAVE';
-  if (/고용승계|법인전환|합병|분할|사업양수|영업양수/.test(compact)) return 'BUSINESS_SUCCESSION';
+  if (/근로시간단축|단축근무|시간단축|단시간|시간제/.test(compact)) return 'PART_TIME_PRO_RATA';
+  if (/육아|출산|휴직|복직/.test(compact)) return 'PARENTAL_LEAVE';
+  if (/승계|법인전환|합병|분할|양수|양도/.test(compact)) return 'BUSINESS_SUCCESSION';
   if (/재입사|재고용|재채용/.test(compact)) return 'REHIRED_SAME_YEAR';
   return 'NONE';
 }
