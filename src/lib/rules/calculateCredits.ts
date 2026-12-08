@@ -15,7 +15,7 @@ import type {
  *
  * MVP 단순화 기준 (명세서 4.3 / 12.2)
  * - 상시근로자 수: 전년 말·올해 말(12/31) 재직 인원 기준
- *   (법령상 월평균 계산은 추후 확장, 12/31 퇴사자는 12/31 재직으로 봄)
+ *   (법령상 월평균 계산은 추후 확장, 명세 7.1-5에 따라 12/31 퇴사자는 재직 인원에서 제외)
  * - 청년 연령: 입사일 기준 만 나이에서 병역복무기간을 최대 72개월(6년)까지 차감
  * - 감원 손실: 순증가 인원이 줄어든 만큼 일반 → 청년 순으로 2·3년차 공제에서 제외
  *
@@ -59,11 +59,11 @@ export function employedInYear(employee: EmployeeRecord, year: number): boolean 
   return true;
 }
 
-/** 해당 과세연도 말일(12/31) 기준 재직 중인지 판단합니다. 12/31 퇴사자는 재직으로 봅니다. */
+/** 해당 과세연도 말일(12/31) 기준 재직 여부. 명세 7.1-5: 퇴사일이 null 이거나 기준일보다 늦은(>) 경우만 재직 (12/31 퇴사자는 제외) */
 export function employedAtYearEnd(employee: EmployeeRecord, year: number): boolean {
   const yearEnd = `${year}-12-31`;
   if (employee.hireDate > yearEnd) return false;
-  if (employee.resignDate && employee.resignDate < yearEnd) return false;
+  if (employee.resignDate && employee.resignDate <= yearEnd) return false;
   return true;
 }
 
