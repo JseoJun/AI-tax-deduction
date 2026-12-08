@@ -2,17 +2,30 @@ import { describe, expect, it } from 'vitest';
 import { defaultCompanyProfile, mockEmployees27 } from '@/data/mockEmployees27';
 import { DEFAULT_RULE } from '@/data/defaultRules';
 import { buildEmployeesFromRows, toIsoDate } from '@/lib/excel';
-import { calculateCredits, judgeEmployee, simulateCredits, yearsBetween } from './calculateCredits';
+import {
+  calculateCredits,
+  employedAtYearEnd,
+  judgeEmployee,
+  simulateCredits,
+  yearsBetween,
+} from './calculateCredits';
 
 /**
- * 임시 계산 모듈의 동작을 고정하는 스모크 테스트.
- * Track A 가 실제 규칙을 연결하면 이 테스트를 기준으로 회귀를 확인할 수 있습니다.
+ * Track A 규칙 계산 모듈의 회귀 테스트 (mock 27명 기준).
  */
 
 describe('날짜 계산', () => {
   it('만 나이를 계산한다', () => {
     expect(yearsBetween('1998-09-07', '2023-03-02')).toBe(24);
     expect(yearsBetween('2000-02-25', '2024-01-08')).toBe(23);
+  });
+
+  it('연말 재직 판정: 12/31 퇴사자는 제외, 다음 해 퇴사자는 포함 (명세 7.1-5)', () => {
+    const base = mockEmployees27[0];
+    expect(employedAtYearEnd({ ...base, hireDate: '2020-01-01', resignDate: '2025-12-31' }, 2025)).toBe(false);
+    expect(employedAtYearEnd({ ...base, hireDate: '2020-01-01', resignDate: '2026-01-01' }, 2025)).toBe(true);
+    expect(employedAtYearEnd({ ...base, hireDate: '2025-12-31', resignDate: null }, 2025)).toBe(true);
+    expect(employedAtYearEnd({ ...base, hireDate: '2026-01-02', resignDate: null }, 2025)).toBe(false);
   });
 });
 
@@ -48,25 +61,28 @@ describe('직원 1명 판정', () => {
   });
 });
 
+/**
+ * 상시근로자 수는 명세 7.1-5 기준(전년 말·올해 말 12/31 재직, 12/31 퇴사자 제외)으로 셉니다.
+ * mock 27명은 2025-12-31 퇴사자가 있어 전년 말 17명 → 올해 말 17명(순증 0)입니다.
+ * 명세 표준 시나리오(13→21명, 2억 8,600만 원)는 __tests__/standardScenario.test.ts 에서 검증합니다.
+ */
 describe('공제액 계산 (mock 27명)', () => {
   const result = calculateCredits(defaultCompanyProfile, mockEmployees27, DEFAULT_RULE);
 
-  it('상시근로자 수를 계산한다', () => {
-    expect(result.prevCount).toBe(18);
-    expect(result.currCount).toBe(19);
-    expect(result.netIncrease).toBe(1);
+  it('상시근로자 수를 연말 재직 기준으로 계산한다', () => {
+    expect(result.prevCount).toBe(17);
+    expect(result.currCount).toBe(17);
+    expect(result.netIncrease).toBe(0);
   });
 
-  it('순증가 인원만 공제 대상으로 잡는다', () => {
-    expect(result.youthCount).toBe(1);
+  it('순증가가 없으면 공제 대상 인원도 없다', () => {
+    expect(result.youthCount).toBe(0);
     expect(result.regularCount).toBe(0);
   });
 
-  it('1·2·3년차 공제액을 계산한다', () => {
-    expect(result.yearlyCredits[0]).toBe(7_000_000);
-    expect(result.yearlyCredits[1]).toBe(16_000_000);
-    expect(result.yearlyCredits[2]).toBe(17_000_000);
-    expect(result.totalCredit).toBe(40_000_000);
+  it('순증가가 없으면 1·2·3년차 공제액은 0이다', () => {
+    expect(result.yearlyCredits).toEqual([0, 0, 0]);
+    expect(result.totalCredit).toBe(0);
   });
 
   it('검증되지 않은 규칙임을 표시한다', () => {
@@ -83,12 +99,26 @@ describe('시뮬레이션', () => {
       removeRegular: 0,
     });
 
-    expect(simulation.simulated.currCount).toBe(21);
+    // 청년 1명당 7백만 + 1,600만 + 1,700만 = 4,000만 원
+    expect(simulation.simulated.currCount).toBe(19);
     expect(simulation.deltaTotalCredit).toBe(80_000_000);
-    expect(simulation.baseline.totalCredit).toBe(40_000_000);
+    expect(simulation.baseline.totalCredit).toBe(0);
   });
 
-  it('순증가가 0이 되면 공제액도 0이 된다', () => {
+  it('청년 3명·일반 1명 추가 시 청년 우선으로 배분한다', () => {
+    const simulation = simulateCredits(defaultCompanyProfile, mockEmployees27, DEFAULT_RULE, {
+      addYouth: 3,
+      addRegular: 1,
+      removeYouth: 0,
+      removeRegular: 0,
+    });
+
+    // 청년 3 × 4,000만 + 일반 1 × (400만 + 900만 + 1,000만) = 1억 4,300만 원
+    expect(simulation.simulated.currCount).toBe(21);
+    expect(simulation.simulated.totalCredit).toBe(143_000_000);
+  });
+
+  it('인원이 줄면 공제액은 0 아래로 내려가지 않는다', () => {
     const simulation = simulateCredits(defaultCompanyProfile, mockEmployees27, DEFAULT_RULE, {
       addYouth: 0,
       addRegular: 0,
@@ -97,7 +127,7 @@ describe('시뮬레이션', () => {
     });
 
     expect(simulation.simulated.totalCredit).toBe(0);
-    expect(simulation.deltaTotalCredit).toBe(-40_000_000);
+    expect(simulation.deltaTotalCredit).toBe(0);
   });
 });
 

@@ -11,13 +11,15 @@ import type {
 } from '@/schemas';
 
 /**
- * ⚠ 임시 계산 모듈 (PLACEHOLDER — Track A 대체 예정)
+ * Track A 규칙 계산 모듈 (순수 함수, 네트워크 호출 없음)
  *
- * 이 파일은 화면 개발을 위해 만든 **임시 구현**입니다.
- * 실제 세액공제 금액은 Track A(규칙 계산 담당)의 확정 모듈이 계산해야 합니다.
+ * MVP 단순화 기준 (명세서 4.3 / 12.2)
+ * - 상시근로자 수: 전년 말·올해 말(12/31) 재직 인원 기준
+ *   (법령상 월평균 계산은 추후 확장, 명세 7.1-5에 따라 12/31 퇴사자는 재직 인원에서 제외)
+ * - 청년 연령: 입사일 기준 만 나이에서 병역복무기간을 최대 72개월(6년)까지 차감
+ * - 감원 손실: 순증가 인원이 줄어든 만큼 일반 → 청년 순으로 2·3년차 공제에서 제외
  *
- * Track A 모듈이 준비되면 아래 시그니처만 유지한 채 내부 구현을 교체하면
- * 화면 컴포넌트는 한 줄도 고치지 않아도 됩니다.
+ * 화면이 의존하는 시그니처 (변경 금지)
  *
  *   calculateCredits(company, employees, rule)  → CalculationResult
  *   simulateCredits(company, employees, rule, simulation) → SimulationResponse
@@ -27,6 +29,8 @@ import type {
 
 const YOUTH_MIN_AGE = 15;
 const YOUTH_MAX_AGE = 34;
+/** 청년 연령 계산 시 차감하는 병역복무기간 상한 (6년) */
+export const MILITARY_MONTHS_CAP = 72;
 
 // ─────────────────────────────────────────────────────────────
 // 날짜 유틸
@@ -55,12 +59,26 @@ export function employedInYear(employee: EmployeeRecord, year: number): boolean 
   return true;
 }
 
-/** 해당 과세연도 말일 기준 재직 중인지 판단합니다. */
+/** 해당 과세연도 말일(12/31) 기준 재직 여부. 명세 7.1-5: 퇴사일이 null 이거나 기준일보다 늦은(>) 경우만 재직 (12/31 퇴사자는 제외) */
 export function employedAtYearEnd(employee: EmployeeRecord, year: number): boolean {
   const yearEnd = `${year}-12-31`;
   if (employee.hireDate > yearEnd) return false;
   if (employee.resignDate && employee.resignDate <= yearEnd) return false;
   return true;
+}
+
+/** 'YYYY-MM-DD' 에 개월 수를 더합니다. (말일 보정 없이 UTC 기준) */
+function addMonths(date: string, months: number): string {
+  const base = new Date(`${date}T00:00:00Z`);
+  if (Number.isNaN(base.getTime())) return date;
+  base.setUTCMonth(base.getUTCMonth() + months);
+  return base.toISOString().slice(0, 10);
+}
+
+/** 병역복무기간(최대 72개월)을 차감한 입사 당시 만 나이 */
+export function effectiveAgeAt(employee: EmployeeRecord, date: string): number {
+  const months = Math.min(MILITARY_MONTHS_CAP, Math.max(0, Math.floor(employee.militaryMonths ?? 0)));
+  return Math.max(0, yearsBetween(addMonths(employee.birthDate, months), date));
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -76,15 +94,12 @@ export function judgeEmployee(
   targetYear: number,
 ): EmployeeJudgment {
   const prevYear = targetYear - 1;
-  const isEmployedPrev = employedInYear(employee, prevYear);
-  const isEmployedCurr = employedInYear(employee, targetYear);
+  // 상시근로자 수는 전년 말·올해 말 재직 기준
+  const isEmployedPrev = employedAtYearEnd(employee, prevYear);
+  const isEmployedCurr = employedAtYearEnd(employee, targetYear);
 
-  // 병역 복무기간은 청년 연령 계산 시 차감합니다(임시 반영).
-  const rawAgeAtHire = yearsBetween(employee.birthDate, employee.hireDate);
-  const effectiveAgeAtHire = Math.max(
-    0,
-    rawAgeAtHire - Math.floor((employee.militaryMonths ?? 0) / 12),
-  );
+  // 병역복무기간은 최대 6년(72개월)까지만 차감
+  const effectiveAgeAtHire = effectiveAgeAt(employee, employee.hireDate);
 
   const base = {
     employeeId: employee.employeeId,
@@ -126,7 +141,7 @@ export function judgeEmployee(
     return {
       ...base,
       category: 'EXCLUDED',
-      reason: '직전·당해 과세연도 모두 재직 이력이 없어 제외됩니다.',
+      reason: '전년 말·올해 말 모두 재직하지 않아 상시근로자 수에서 제외됩니다.',
     };
   }
 
@@ -275,20 +290,20 @@ export function buildDecreaseImpacts(
 ): DecreaseImpactRow[] {
   const rows: DecreaseImpactRow[] = [];
 
-  // 1인당 평균 공제액(2년차·3년차)으로 단순 환산한 임시 계산입니다.
-  const perWorker2 =
-    result.youthCount + result.regularCount > 0
-      ? result.yearlyCredits[1] / (result.youthCount + result.regularCount)
-      : 0;
-  const perWorker3 =
-    result.youthCount + result.regularCount > 0
-      ? result.yearlyCredits[2] / (result.youthCount + result.regularCount)
-      : 0;
-
+  // 순증가 인원이 decreasedBy 만큼 줄었을 때, 공제 적용 인원을 다시 배분합니다.
+  // calculateCredits 와 같은 규칙(청년 우선 배분)이라 일반 인원이 먼저 빠집니다.
   for (const decreasedBy of [1, 2, 3] as const) {
     const remainingCount = Math.max(0, result.currCount - decreasedBy);
-    const year2Loss = decreasedBy * perWorker2;
-    const year3Loss = decreasedBy * perWorker3;
+    const reducedNet = Math.max(0, result.netIncrease - decreasedBy);
+    const youthAfter = Math.min(result.youthCount, reducedNet);
+    const regularAfter = Math.min(result.regularCount, Math.max(0, reducedNet - youthAfter));
+
+    const youthLost = result.youthCount - youthAfter;
+    const regularLost = result.regularCount - regularAfter;
+
+    const year2Loss = youthLost * rule.youthCredit[1] + regularLost * rule.regularCredit[1];
+    const year3Loss = youthLost * rule.youthCredit[2] + regularLost * rule.regularCredit[2];
+
     rows.push({
       decreasedBy,
       remainingCount,
@@ -298,8 +313,6 @@ export function buildDecreaseImpacts(
     });
   }
 
-  // 규칙 테이블에 감원 페널티가 정의되어 있으면 참고값으로 함께 노출할 수 있습니다.
-  void rule;
   return rows;
 }
 

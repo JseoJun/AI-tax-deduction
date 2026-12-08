@@ -20,6 +20,7 @@ import { Tabs, TabsContent, TabsList, TabsTrigger } from '@/components/ui/tabs';
 import { DEFAULT_RULE, findRule } from '@/data/defaultRules';
 import { defaultCompanyProfile, mockEmployees27 } from '@/data/mockEmployees27';
 import { calculateCredits } from '@/lib/rules/calculateCredits';
+import { buildComplianceAndPostCare } from '@/lib/rules/compliance';
 import {
   clearStorage,
   loadCompanyProfile,
@@ -208,6 +209,19 @@ export function GongjeRadarApp() {
         ? calculateCredits(company, appliedPreviousManual, rule)
         : null,
     [company, appliedPreviousManual, rule],
+  );
+
+  // 법령·중복 점검 결과 (Track A 엔진이 계산, 화면은 표시만 함)
+  const compliance = useMemo(
+    () =>
+      buildComplianceAndPostCare({
+        company,
+        employees: effectiveEmployees,
+        rule,
+        result,
+        previousRoster: appliedPreviousManual,
+      }),
+    [company, effectiveEmployees, rule, result, appliedPreviousManual],
   );
 
   const drawerEmployee = useMemo(
@@ -455,6 +469,7 @@ export function GongjeRadarApp() {
             selectedEmployeeId={selectedEmployeeId}
             onSelectEmployee={setSelectedEmployeeId}
             onOpenDrawer={openPrecedentDrawer}
+            compliance={compliance}
           />
         </TabsContent>
 
