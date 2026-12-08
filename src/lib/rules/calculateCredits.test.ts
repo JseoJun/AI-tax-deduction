@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
-import { defaultCompanyProfile, mockEmployees27 } from '@/data/mockEmployees27';
+import { defaultCompanyProfile } from '@/data/mockEmployees27';
+import { edgeCaseRoster27 as mockEmployees27 } from './__tests__/edgeCaseRoster27';
 import { DEFAULT_RULE } from '@/data/defaultRules';
 import { buildEmployeesFromRows, toIsoDate } from '@/lib/excel';
 import {
@@ -11,7 +12,7 @@ import {
 } from './calculateCredits';
 
 /**
- * Track A 규칙 계산 모듈의 회귀 테스트 (mock 27명 기준).
+ * Track A 규칙 계산 모듈의 회귀 테스트 (경계 사례 27명: __tests__/edgeCaseRoster27.ts).
  */
 
 describe('날짜 계산', () => {
